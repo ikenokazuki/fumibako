@@ -50,5 +50,6 @@ With Podman, add `E2E_CONTAINER_CLI=podman E2E_IMAGE=localhost/fumibako:e2e`. Fo
 ## Releases (maintainers)
 
 1. Set the version in `package.json`, the README files and `deploy/`, and merge to `main`.
-2. Push a tag such as `v0.1.0`. The checks run again; then the workflow publishes the image and the GitHub release.
-3. The npm job waits for a maintainer's approval in the `npm` environment. It publishes without a stored token: npm trusts this repository, `cd.yml` and that environment ([trusted publishing](https://docs.npmjs.com/trusted-publishers)).
+2. Push a tag such as `v0.1.0`. The checks run again; then the workflow publishes the image, the GitHub release and the npm package.
+
+npm needs no stored token: it trusts this repository, `cd.yml` and the environment `npm`, which only tags starting with `v` can use ([trusted publishing](https://docs.npmjs.com/trusted-publishers)).
