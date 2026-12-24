@@ -23,8 +23,6 @@ Fumibako is a self-hosted, end-to-end encrypted file delivery server. Files are 
 
 ## Try it
 
-> The first release, v0.1.0, is being prepared. Until it is out, the image and the npm package below cannot be downloaded. To try it now, run `docker build -f Containerfile -t fumibako .` in this repository and use `fumibako` as the image name.
-
 You need Docker or Podman.
 
 ```bash

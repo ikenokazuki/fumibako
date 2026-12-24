@@ -23,8 +23,6 @@ Fumibako は、自分のサーバーで動かす、エンドツーエンド暗�
 
 ## 試す
 
-> 最初の版 v0.1.0 を準備しています。配布が始まるまでは、下のイメージと npm のパッケージは取得できません。先に試すときは、このリポジトリで `docker build -f Containerfile -t fumibako .` を実行し、イメージの名前を `fumibako` に読み替えてください。
-
 Docker か Podman が要ります。
 
 ```bash

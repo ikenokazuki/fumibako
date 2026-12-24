@@ -46,3 +46,9 @@ With Podman, add `E2E_CONTAINER_CLI=podman E2E_IMAGE=localhost/fumibako:e2e`. Fo
 - Changes to the format, or to what the server learns, need a record in `docs/decisions/` first.
 - `docs/*.ja.md` are translations of the pages next to them; change both. The build turns them into the pages at `/docs/`.
 - Report security problems privately, as described in [SECURITY.md](SECURITY.md).
+
+## Releases (maintainers)
+
+1. Set the version in `package.json`, the README files and `deploy/`, and merge to `main`.
+2. Push a tag such as `v0.1.0`. The checks run again; then the workflow publishes the image and the GitHub release.
+3. The npm job waits for a maintainer's approval in the `npm` environment. It publishes without a stored token: npm trusts this repository, `cd.yml` and that environment ([trusted publishing](https://docs.npmjs.com/trusted-publishers)).
