@@ -6,6 +6,8 @@ Fumibako is a self-hosted, end-to-end encrypted file delivery server. Files are 
 
 [日本語](README.ja.md) · [Security model](docs/THREAT_MODEL.md) · [File format](docs/FORMAT.md) · [Operations](docs/OPERATIONS.md)
 
+<p><img src="docs/images/send.png" width="49%" alt="Send page with a drop area for files"> <img src="docs/images/receive.png" width="49%" alt="Opened delivery with a message and two files"></p>
+
 ## What it does
 
 - **Deliver to a person, not to a link.** The first time, your recipient opens a link you mail them, confirms a code and creates a passkey. After that, a passkey is all they need.

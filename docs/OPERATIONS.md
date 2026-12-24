@@ -15,7 +15,7 @@
 | `HOST`, `PORT`, `DATA_DIR` | Defaults in the image: `0.0.0.0`, `3000`, `/data` |
 | `NODE_EXTRA_CA_CERTS` | PEM file with your own certificate authority, for a private relay or identity provider |
 
-The server speaks plain HTTP and needs a proxy for HTTPS. Files travel in parts of 8 MiB in both directions, so the proxy must pass bodies of that size, and time limits of a few minutes for one request do no harm. It must also set `X-Forwarded-For`. Caddy does both by default; for nginx set `client_max_body_size 9m` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for`.
+The server speaks plain HTTP and needs a proxy for HTTPS. Files travel in parts of 8 MiB in both directions, so the proxy must pass bodies of that size, and time limits of a few minutes for one request do no harm. It must also set `X-Forwarded-For`. A web application firewall must let `PUT` with `application/octet-stream` through to `/api/packages/*/files/*/parts/*`; the OWASP Core Rule Set blocks that type by default (rule 920420). Caddy does both by default; for nginx set `client_max_body_size 9m` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for`.
 
 ## First start
 

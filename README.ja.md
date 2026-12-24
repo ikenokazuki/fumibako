@@ -6,6 +6,8 @@ Fumibako は、自分のサーバーで動かす、エンドツーエンド暗�
 
 [English](README.md) · [守れるもの・守れないもの](docs/THREAT_MODEL.md) · [暗号の形式](docs/FORMAT.md) · [運用](docs/OPERATIONS.md)（いずれも英語）
 
+<p><img src="docs/images/send.png" width="49%" alt="ファイルを置いて送る画面"> <img src="docs/images/receive.png" width="49%" alt="届いたファイルを開いた画面"></p>
+
 ## できること
 
 - **相手を指定して届ける。** 初めての相手は、あなたがメールで送ったリンクを開き、確認コードを入れてパスキーを作ります。次からはパスキーだけで受け取れます。
