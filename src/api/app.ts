@@ -1,10 +1,15 @@
 import { Hono } from "hono";
 import { AppError } from "../errors.ts";
 import type { Deps, Env } from "./context.ts";
+import { auditRoutes } from "./routes/audit.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { linkRoutes, newProofLimiter } from "./routes/links.ts";
 import { memberRoutes } from "./routes/members.ts";
+import { mailRoutes } from "./routes/mail.ts";
+import { operatorRoutes, reportRoutes } from "./routes/operator.ts";
 import { packageRoutes } from "./routes/packages.ts";
+import { enrollRoutes, recipientRoutes } from "./routes/recipients.ts";
+import { tokenRoutes } from "./routes/tokens.ts";
 
 const CSP = [
   "default-src 'none'", "script-src 'self'", "worker-src 'self'", "style-src 'self'", "img-src 'self' data:", "font-src 'self'",
@@ -39,6 +44,14 @@ export function createApp(deps: Deps): Hono<Env> {
   app.route("/api/members", memberRoutes(deps));
   const proofs = newProofLimiter();
   app.route("/api/packages", packageRoutes(deps));
+  app.route("/api/recipients", recipientRoutes(deps));
+  app.route("/api/enroll", enrollRoutes(deps, proofs));
+  app.route("/api/audit", auditRoutes(deps));
+  app.route("/api/tokens", tokenRoutes(deps));
+  app.route("/api/mail", mailRoutes(deps, "org"));
+  app.route("/api/operator/mail", mailRoutes(deps, "server"));
+  app.route("/api/operator", operatorRoutes(deps));
+  app.route("/api/reports", reportRoutes(deps));
   app.route("/api", linkRoutes(deps, proofs));
   app.all("/api/*", () => {
     throw new AppError(404, "NOT_FOUND");

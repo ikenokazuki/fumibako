@@ -10,6 +10,8 @@ import type { Deps } from "../../src/api/context.ts";
 import type { Config } from "../../src/config.ts";
 import { DiskBlobStore } from "../../src/blobs/disk.ts";
 import { openDatabase } from "../../src/db/database.ts";
+import { Mailer } from "../../src/mail/mailer.ts";
+import type { MailTransport, OutgoingMail, SendOutcome } from "../../src/mail/transport.ts";
 import { TestVirtualAuthenticator } from "./virtual-authenticator.ts";
 
 export const ORIGIN = "http://localhost:3000";
@@ -17,7 +19,7 @@ export const ORIGIN = "http://localhost:3000";
 export function testConfig(over: Partial<Config> = {}): Config {
   return {
     origin: ORIGIN, rpId: "localhost", secureCookies: false, host: "127.0.0.1", port: 0, dataDir: "", masterKey: new Uint8Array(32).fill(9),
-    signup: "closed", abuseContact: null, trustedProxies: [], blob: { kind: "disk" }, ...over,
+    signup: "closed", abuseContact: null, trustedProxies: [], operatorToken: null, blob: { kind: "disk" }, ...over,
   };
 }
 
@@ -82,9 +84,17 @@ export class Fixture {
   /** Tests move the clock instead of waiting. */
   clock = Date.UTC(2027, 0, 5);
   readonly deps: Deps;
+  readonly mails: (OutgoingMail & { relay: string })[] = [];
+  relayReply: SendOutcome = { ok: true, response: "accepted" };
   readonly app;
   constructor(config: Partial<Config> = {}, over: Partial<Deps> = {}) {
-    this.deps = { db: this.db, config: testConfig({ dataDir: this.dir, ...config }), blobs: new DiskBlobStore(join(this.dir, "blobs")), now: () => this.clock, setupToken: "setup-token", ...over };
+    const cfg = testConfig({ dataDir: this.dir, ...config });
+    const lookup = over.lookup ?? (async () => ["93.184.216.34"]);
+    const transport: MailTransport = async (relay, mail) => {
+      this.mails.push({ ...mail, relay: relay.host });
+      return this.relayReply;
+    };
+    this.deps = { db: this.db, config: cfg, lookup, mailer: new Mailer(this.db, cfg, transport, lookup, () => this.clock), blobs: new DiskBlobStore(join(this.dir, "blobs")), now: () => this.clock, setupToken: "setup-token", ...over };
     this.app = createApp(this.deps);
   }
   client = () => new Client(this);
@@ -100,6 +110,14 @@ export class Fixture {
     const r = await c.register("/api/auth/invite/options", { token: inv.body.url.split("#")[1], name: email });
     if (r.status !== 200) throw new Error(JSON.stringify(r.body));
     return c;
+  }
+  /** Turns on the server-wide relay the way an operator would. */
+  async enableMail(operator: Client, base = "/api/operator/mail", host = "relay.example"): Promise<void> {
+    await operator.call("PUT", base, { host, port: 587, username: "u", password: "relay-password", domain: "send.example.jp", spfInclude: null });
+    await operator.call("POST", `${base}/test`);
+    const code = /\d{6}/.exec(this.mails.pop()!.text)![0];
+    const r = await operator.call("POST", `${base}/enable`, { enabled: true, code, consent: "yes" });
+    if (r.status !== 200) throw new Error(JSON.stringify(r.body));
   }
   close(): void {
     this.db.close();

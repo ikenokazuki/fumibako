@@ -21,6 +21,8 @@ export interface Config {
   signup: SignupMode;
   abuseContact: string | null;
   trustedProxies: string[];
+  /** Lets a billing system read /api/operator/orgs without a browser session. */
+  operatorToken: string | null;
   blob: { kind: "disk" } | S3Config;
 }
 
@@ -67,6 +69,7 @@ export function loadConfig(env: Env): Config {
     signup,
     abuseContact,
     trustedProxies: (env["TRUSTED_PROXIES"] ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+    operatorToken: env["OPERATOR_TOKEN_FILE"] ? readSecret(env, "OPERATOR_TOKEN_FILE") : null,
     blob: kind === "disk" ? { kind } : {
       kind,
       endpoint: required(env, "S3_ENDPOINT"),

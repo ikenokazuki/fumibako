@@ -5,6 +5,8 @@ import { findSession, isRecent, SESSION_MAX, type Session } from "../auth/sessio
 import type { BlobStore } from "../blobs/store.ts";
 import type { Config } from "../config.ts";
 import { AppError } from "../errors.ts";
+import type { Mailer } from "../mail/mailer.ts";
+import type { Lookup } from "../net/public-address.ts";
 import { Scope } from "../tenants/scope.ts";
 
 export interface Deps {
@@ -12,6 +14,8 @@ export interface Deps {
   config: Config;
   blobs: BlobStore;
   now: () => number;
+  mailer: Mailer;
+  lookup: Lookup;
   /** One-time token printed at startup while no organization exists. */
   setupToken: string | null;
 }

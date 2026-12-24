@@ -2,11 +2,15 @@ import { join } from "node:path";
 import { createApp } from "./api/app.ts";
 import type { Deps } from "./api/context.ts";
 import { DiskBlobStore } from "./blobs/disk.ts";
+import { S3BlobStore } from "./blobs/s3.ts";
 import type { BlobStore } from "./blobs/store.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { openDatabase } from "./db/database.ts";
 import { newToken } from "./ids.ts";
 import { PART_SIZE } from "./limits.ts";
+import { Mailer } from "./mail/mailer.ts";
+import { smtpTransport } from "./mail/transport.ts";
+import { systemLookup } from "./net/public-address.ts";
 import { sweep } from "./packages/expiry.ts";
 import { anyTenant } from "./tenants/store.ts";
 
@@ -14,8 +18,7 @@ const SWEEP_INTERVAL = 10 * 60_000;
 const DRAIN_TIMEOUT = 8_000;
 
 function blobStore(config: Config): BlobStore {
-  if (config.blob.kind === "s3") throw new Error("S3 storage is not available yet");
-  return new DiskBlobStore(join(config.dataDir, "blobs"));
+  return config.blob.kind === "s3" ? new S3BlobStore(config.blob) : new DiskBlobStore(join(config.dataDir, "blobs"));
 }
 
 export function startServer(env: Record<string, string | undefined>): { url: string; stop: () => Promise<void> } {
@@ -23,7 +26,8 @@ export function startServer(env: Record<string, string | undefined>): { url: str
   const db = openDatabase(join(config.dataDir, "db", "fumibako.sqlite"));
   const blobs = blobStore(config);
   const setupToken = anyTenant(db) ? null : newToken();
-  const deps: Deps = { db, config, blobs, now: Date.now, setupToken };
+  const mailer = new Mailer(db, config, smtpTransport, systemLookup, Date.now);
+  const deps: Deps = { db, config, blobs, mailer, lookup: systemLookup, now: Date.now, setupToken };
   const app = createApp(deps);
   const server = Bun.serve({
     hostname: config.host,
@@ -48,6 +52,7 @@ export function startServer(env: Record<string, string | undefined>): { url: str
       await Promise.race([server.stop(), Bun.sleep(DRAIN_TIMEOUT)]);
       await server.stop(true);
       await sweeping;
+      await Promise.race([mailer.settled(), Bun.sleep(1000)]);
       db.close();
     },
   };

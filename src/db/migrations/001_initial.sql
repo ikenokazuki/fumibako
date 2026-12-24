@@ -130,6 +130,7 @@ CREATE TABLE grants (
   enrollment_tag BLOB,
   max_opens INTEGER,
   opens INTEGER NOT NULL DEFAULT 0,
+  used_at INTEGER,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX grants_package ON grants (package_id, kind);

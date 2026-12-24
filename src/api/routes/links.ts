@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { AppError, notFound } from "../../errors.ts";
 import { hashToken, sameHash } from "../../ids.ts";
 import { authenticationOptions, takeChallenge, verifyAuthentication, type StoredPasskey } from "../../auth/webauthn.ts";
-import { assertDeliverable, countUsage, fileStream, getPackage, openGrant, type GrantRow } from "../../packages/store.ts";
+import { assertDeliverable, countUsage, fileStream, getPackage, openGrant, type GrantRow, type PackageRow } from "../../packages/store.ts";
 import { Scope } from "../../tenants/scope.ts";
 import { tenantById, type Tenant } from "../../tenants/store.ts";
 import { body, bytes, clientIp, obj, RateLimiter, str, type Deps, type Env } from "../context.ts";
@@ -31,6 +31,12 @@ export function linkProof(limiter: RateLimiter, grant: GrantRow, authToken: Uint
     throw new AppError(404, "LINK_KEY_WRONG");
   }
 }
+/** Tells the sender, if they asked for it. */
+export function notifyOpened(deps: Deps, s: Scope, p: PackageRow, target: string): void {
+  if (!p.notify || !deps.mailer.enabled(s.tenantId)) return;
+  const m = s.get<{ email: string }>("SELECT email FROM members WHERE id = $id AND tenant_id = $t AND status = 'active'", { id: p.member_id });
+  if (m) deps.mailer.sendLater(s, p.member_id, "received", m.email, { target, at: deps.now(), url: `${deps.config.origin}/sent/${p.id}` }, p.id);
+}
 export const newProofLimiter = () => new RateLimiter(FAILURES.max, FAILURES.windowMs);
 
 export function linkRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
@@ -56,6 +62,7 @@ export function linkRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
     assertDeliverable(getPackage(s, grant.package_id), now());
     linkProof(proofs, grant, authToken, now());
     const o = openGrant(s, grant, grant.label ?? "link", now());
+    notifyOpened(deps, s, o.package, grant.label ?? "link");
     return c.json({ packageId: o.package.id, manifest: b64(o.package.manifest), wrapped: b64(grant.wrapped), ticket: o.ticket });
   });
 
@@ -95,9 +102,11 @@ export function linkRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
     if (!row) throw new AppError(401, "PASSKEY_UNKNOWN");
     const counter = await verifyAuthentication(deps.config, ch.challenge, b.response, row);
     s.run("UPDATE passkeys SET counter = $counter WHERE tenant_id = $t AND recipient_id = $id", { counter, id: row.recipient_id });
-    const grant = s.get<GrantRow>("SELECT * FROM grants WHERE tenant_id = $t AND package_id = $packageId AND recipient_id = $id AND kind = 'recipient'", { packageId: ch.data.packageId, id: row.recipient_id });
+    const grant = s.get<GrantRow>("SELECT * FROM grants WHERE tenant_id = $t AND package_id = $packageId AND recipient_id = $id AND kind = 'recipient' ORDER BY state, created_at DESC LIMIT 1", { packageId: ch.data.packageId, id: row.recipient_id });
     if (!grant) throw new AppError(403, "NOT_FOR_YOU");
+    if (grant.state === "used") throw new AppError(410, "KEY_REPLACED");
     const o = openGrant(s, grant, row.email, now());
+    notifyOpened(deps, s, o.package, row.email);
     return c.json({ packageId: o.package.id, manifest: b64(o.package.manifest), wrapped: b64(grant.wrapped), ticket: o.ticket });
   });
   return app;

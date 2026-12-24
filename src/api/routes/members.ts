@@ -4,6 +4,7 @@ import { endMemberSessions } from "../../auth/sessions.ts";
 import { AppError, notFound } from "../../errors.ts";
 import { hashToken, newId, newToken } from "../../ids.ts";
 import { body, email, oneOf, requireMember, type Deps, type Env } from "../context.ts";
+import { syncAuditFlag } from "./audit.ts";
 
 const INVITE_TTL = 7 * 24 * 3600_000;
 
@@ -52,6 +53,7 @@ export function memberRoutes(deps: Deps): Hono<Env> {
       s.run("DELETE FROM api_tokens WHERE member_id = $id AND tenant_id = $t", { id });
       s.run("UPDATE audit_keys SET revoked_at = $now WHERE member_id = $id AND tenant_id = $t AND revoked_at IS NULL", { id, now: now() });
       endMemberSessions(db, id);
+      syncAuditFlag(deps, s.tenantId);
       recordEvent(s, { kind: "member_removed", actor: c.get("session").member.email, detail: { email: m.email } }, now());
     });
     return c.json({ ok: true });

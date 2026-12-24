@@ -1,5 +1,5 @@
 import { Hono, type MiddlewareHandler } from "hono";
-import type { Member } from "../../auth/sessions.ts";
+import type { Member, Session } from "../../auth/sessions.ts";
 import { AppError, notFound } from "../../errors.ts";
 import { hashToken } from "../../ids.ts";
 import { DAY, MAX_DAYS, MAX_FILES, MAX_RECIPIENTS, PART_SIZE } from "../../limits.ts";
@@ -64,7 +64,18 @@ function requireSender(deps: Deps): MiddlewareHandler<Env> {
 }
 
 export function packageRoutes(deps: Deps): Hono<Env> {
-  const { now } = deps;
+  const { now, mailer } = deps;
+  /** Tells registered recipients. The notice carries no key; enrollment links are sent by the sender, never from here. */
+  const announce = (s: Scope, session: Session, packageId: string, recipientIds: string[]) => {
+    const { expires_at } = getPackage(s, packageId);
+    for (const id of recipientIds) {
+      const r = s.get<{ email: string }>("SELECT email FROM recipients WHERE id = $id AND tenant_id = $t", { id })!;
+      mailer.sendLater(s, session.member.id, "delivered", r.email, { orgName: session.tenant.name, senderName: session.member.name, url: `${deps.config.origin}/r/${packageId}`, expiresAt: expires_at }, packageId);
+    }
+  };
+  const needMail = (s: Scope, d: Delivery) => {
+    if (d.enrolls.length + d.recipients.length > 0 && !mailer.enabled(s.tenantId)) throw new AppError(409, "MAIL_DISABLED");
+  };
   const app = new Hono<Env>();
   const sender = requireSender(deps);
 
@@ -74,7 +85,7 @@ export function packageRoutes(deps: Deps): Hono<Env> {
     const { member, tenant } = c.get("session");
     const own = s.get<{ public_key: Uint8Array }>("SELECT public_key FROM members WHERE id = $id AND tenant_id = $t", { id: member.id })!;
     const audit = tenant.audit_enabled ? s.all<{ id: string; public_key: Uint8Array; name: string }>("SELECT a.id, a.public_key, m.name FROM audit_keys a JOIN members m ON m.id = a.member_id WHERE a.tenant_id = $t AND a.revoked_at IS NULL ORDER BY a.id") : [];
-    return c.json({ tenantId: tenant.id, publicKey: b64(own.public_key), partSize: PART_SIZE, auditKeys: audit.map((a) => ({ id: a.id, publicKey: b64(a.public_key), owner: a.name })) });
+    return c.json({ tenantId: tenant.id, mailEnabled: mailer.enabled(tenant.id), publicKey: b64(own.public_key), partSize: PART_SIZE, auditKeys: audit.map((a) => ({ id: a.id, publicKey: b64(a.public_key), owner: a.name })) });
   });
 
   app.post("/", sender, async (c) => {
@@ -91,12 +102,14 @@ export function packageRoutes(deps: Deps): Hono<Env> {
     const b = await body(c, { manifest: bytes(41, 512 * 1024), senderWrapped: WRAPPED, audit: list(auditShape, 3), ...deliveryFields });
     const s = c.get("scope");
     const { member } = c.get("session");
+    needMail(s, b);
     const grants: NewGrant[] = [
       { kind: "sender", wrapped: b.senderWrapped },
       ...b.audit.map((a): NewGrant => ({ kind: "audit", audit_key_id: a.keyId, wrapped: a.wrapped })),
       ...deliveryGrants(s, b),
     ];
     const ids = finalizePackage(s, member.id, member.email, c.req.param("id"), { manifest: b.manifest, grants }, now()).slice(1 + b.audit.length);
+    announce(s, c.get("session"), c.req.param("id"), b.recipients.map((r) => r.recipientId));
     return c.json({ links: ids.slice(0, b.links.length), enrolls: ids.slice(b.links.length, b.links.length + b.enrolls.length), recipients: ids.slice(b.links.length + b.enrolls.length) });
   });
 
@@ -136,6 +149,7 @@ export function packageRoutes(deps: Deps): Hono<Env> {
       grants: grants.filter((g) => g.kind !== "sender" && g.kind !== "audit").map((g) => ({
         id: g.id, kind: g.kind, state: g.state, email: g.email, label: g.label, passphrase: g.salt !== null, opens: g.opens, maxOpens: g.max_opens, senderWrapped: mine ? b64(g.sender_wrapped) : null,
       })),
+      mails: s.all("SELECT kind, to_address AS address, status, created_at AS at FROM mail_deliveries WHERE package_id = $id AND tenant_id = $t ORDER BY created_at", { id: p.id }),
       events: s.all("SELECT actor, kind, at FROM events WHERE package_id = $id AND tenant_id = $t ORDER BY at, id", { id: p.id }),
     });
   });
@@ -143,6 +157,7 @@ export function packageRoutes(deps: Deps): Hono<Env> {
   app.post("/:id/grants", member, async (c) => {
     const b = await body(c, deliveryFields);
     const s = c.get("scope");
+    needMail(s, b);
     const ids = s.transaction(() => {
       const p = getPackage(s, c.req.param("id"));
       if (p.member_id !== c.get("session").member.id) throw notFound();
@@ -154,6 +169,7 @@ export function packageRoutes(deps: Deps): Hono<Env> {
       for (const e of b.enrolls) s.run("DELETE FROM grants WHERE package_id = $id AND tenant_id = $t AND kind = 'enroll' AND state = 'active' AND email = $email", { id: p.id, email: e.email });
       return grants.map((g) => insertGrant(s, p.id, g, now()));
     });
+    announce(s, c.get("session"), c.req.param("id"), b.recipients.map((r) => r.recipientId));
     return c.json({ links: ids.slice(0, b.links.length), enrolls: ids.slice(b.links.length, b.links.length + b.enrolls.length), recipients: ids.slice(b.links.length + b.enrolls.length) });
   });
   app.delete("/:id/grants/:grantId", member, (c) => {

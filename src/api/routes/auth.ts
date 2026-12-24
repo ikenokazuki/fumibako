@@ -9,6 +9,7 @@ import { hashToken, newId, sameHash } from "../../ids.ts";
 import { Scope } from "../../tenants/scope.ts";
 import { anyTenant, checkSlug, insertTenant, tenantById, tenantBySlug } from "../../tenants/store.ts";
 import { body, bytes, clientIp, email, obj, optional, RateLimiter, requireMember, setSessionCookie, str, type Deps, type Env } from "../context.ts";
+import { syncAuditFlag } from "./audit.ts";
 
 interface RegisterData {
   memberId: string;
@@ -106,6 +107,7 @@ export function authRoutes(deps: Deps): Hono<Env> {
         s.run("DELETE FROM api_tokens WHERE member_id = $id AND tenant_id = $t", { id });
         s.run("UPDATE audit_keys SET revoked_at = $at WHERE member_id = $id AND tenant_id = $t AND revoked_at IS NULL", { at, id });
         endMemberSessions(db, id);
+        syncAuditFlag(deps, s.tenantId);
       } else {
         const max = tenantById(db, ch.tenantId)?.max_members;
         const used = s.get<{ n: number }>("SELECT count(*) n FROM members WHERE tenant_id = $t AND status = 'active'")!.n;
