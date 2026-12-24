@@ -14,6 +14,13 @@ export function ciphertextLength(plaintextLength: number): number {
   return HEADER_SIZE + plaintextLength + Math.max(1, Math.ceil(plaintextLength / CHUNK_SIZE)) * TAG_SIZE;
 }
 
+/** Inverse of ciphertextLength; null when no file has this ciphertext length. */
+export function plaintextLength(length: number): number | null {
+  const body = length - HEADER_SIZE;
+  const plain = body - Math.ceil(body / (CHUNK_SIZE + TAG_SIZE)) * TAG_SIZE;
+  return plain >= 0 && ciphertextLength(plain) === length ? plain : null;
+}
+
 function nonceFor(prefix: Uint8Array, counter: number, last: boolean): Uint8Array {
   const nonce = new Uint8Array(24);
   nonce.set(prefix, 0);

@@ -7,7 +7,7 @@
   "type": "module",
   "packageManager": "bun@1.5.0",
   "scripts": {
-    "dev:app": "bun run src/server.ts",
+    "dev:app": "bun run src/main.ts",
     "test": "NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost bun test --timeout 30000 tests/",
     "typecheck": "tsc --noEmit",
     "check:licenses": "bun run scripts/check-licenses.ts"
@@ -29,6 +29,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "bun-types": "1.5.0",
+    "cborg": "^7.0.1",
     "typescript": "^7.1.2"
   }
 }

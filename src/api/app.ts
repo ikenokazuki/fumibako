@@ -1,0 +1,53 @@
+import { Hono } from "hono";
+import { AppError } from "../errors.ts";
+import type { Deps, Env } from "./context.ts";
+import { authRoutes } from "./routes/auth.ts";
+import { linkRoutes, newProofLimiter } from "./routes/links.ts";
+import { memberRoutes } from "./routes/members.ts";
+import { packageRoutes } from "./routes/packages.ts";
+
+const CSP = [
+  "default-src 'none'", "script-src 'self'", "worker-src 'self'", "style-src 'self'", "img-src 'self' data:", "font-src 'self'",
+  "connect-src 'self'", "manifest-src 'self'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+].join("; ");
+
+export function createApp(deps: Deps): Hono<Env> {
+  const app = new Hono<Env>();
+  app.use("*", async (c, next) => {
+    await next();
+    c.header("Content-Security-Policy", CSP);
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Referrer-Policy", "no-referrer");
+    c.header("Cross-Origin-Opener-Policy", "same-origin");
+    c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    if (deps.config.secureCookies) c.header("Strict-Transport-Security", "max-age=31536000");
+    if (c.req.path.startsWith("/api/")) c.header("Cache-Control", "no-store");
+  });
+  // Browsers send Origin with every non-GET fetch. The command line client sends none and carries no cookie.
+  app.use("/api/*", async (c, next) => {
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      const origin = c.req.header("origin");
+      if (origin ? origin !== deps.config.origin : c.req.header("cookie") !== undefined) throw new AppError(403, "BAD_ORIGIN");
+    }
+    await next();
+  });
+  app.get("/api/health", (c) => {
+    deps.db.query("SELECT 1").get();
+    return c.json({ ok: true });
+  });
+  app.route("/api/auth", authRoutes(deps));
+  app.route("/api/members", memberRoutes(deps));
+  const proofs = newProofLimiter();
+  app.route("/api/packages", packageRoutes(deps));
+  app.route("/api", linkRoutes(deps, proofs));
+  app.all("/api/*", () => {
+    throw new AppError(404, "NOT_FOUND");
+  });
+  app.onError((e, c) => {
+    if (e instanceof AppError) return c.json({ error: e.code }, e.status);
+    // The message may quote a request; only its type and place are logged.
+    console.error("Unhandled error:", e.name, (e.stack ?? "").split("\n").slice(1, 4).join(" "));
+    return c.json({ error: "INTERNAL_ERROR" }, 500);
+  });
+  return app;
+}

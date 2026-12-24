@@ -1,0 +1,108 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { toBase64Url } from "../../shared/bytes.ts";
+import { Api } from "../../shared/client/api.ts";
+import { sendPackage, type SendContext, type SendRequest, type SourceFile } from "../../shared/client/send.ts";
+import { deriveIdentity, PRF_SALT } from "../../shared/identity.ts";
+import { createApp } from "../../src/api/app.ts";
+import type { Deps } from "../../src/api/context.ts";
+import type { Config } from "../../src/config.ts";
+import { DiskBlobStore } from "../../src/blobs/disk.ts";
+import { openDatabase } from "../../src/db/database.ts";
+import { TestVirtualAuthenticator } from "./virtual-authenticator.ts";
+
+export const ORIGIN = "http://localhost:3000";
+
+export function testConfig(over: Partial<Config> = {}): Config {
+  return {
+    origin: ORIGIN, rpId: "localhost", secureCookies: false, host: "127.0.0.1", port: 0, dataDir: "", masterKey: new Uint8Array(32).fill(9),
+    signup: "closed", abuseContact: null, trustedProxies: [], blob: { kind: "disk" }, ...over,
+  };
+}
+
+export interface Reply<T = any> { status: number; body: T; res: Response }
+
+export function file(name: string, data: string | Uint8Array, type = "text/plain"): SourceFile {
+  const blob = new Blob([data as BlobPart]);
+  return { name, type, size: blob.size, stream: () => blob.stream() as ReadableStream<Uint8Array> };
+}
+
+/** One browser: a cookie jar and one authenticator. */
+export class Client {
+  cookie = "";
+  tenantId = "";
+  auth = new TestVirtualAuthenticator();
+  constructor(private readonly f: Fixture) {}
+
+  async call<T = any>(method: string, path: string, json?: unknown, headers: Record<string, string> = {}): Promise<Reply<T>> {
+    const res = await this.f.app.request(`${ORIGIN}${path}`, {
+      method,
+      headers: { ...(method === "GET" ? {} : { origin: ORIGIN }), ...(json === undefined ? {} : { "content-type": "application/json" }), ...(this.cookie ? { cookie: this.cookie } : {}), ...headers },
+      ...(json === undefined ? {} : { body: JSON.stringify(json) }),
+    });
+    const set = res.headers.get("set-cookie");
+    if (set) this.cookie = set.split(";")[0]!;
+    const body = res.headers.get("content-type")?.includes("json") ? await res.clone().json() : null;
+    return { status: res.status, body, res };
+  }
+  prf = () => this.auth.prf(PRF_SALT);
+  identity = (purpose: "member" | "recipient" | "audit" = "member") => deriveIdentity(this.prf(), purpose, this.tenantId);
+
+  /** The real client, talking to the app with this browser's cookies. */
+  api = (headers: Record<string, string> = {}) => new Api(ORIGIN, async (url, init) => this.f.app.request(url, {
+    ...init, headers: { ...(init.headers as Record<string, string>), ...(this.cookie ? { cookie: this.cookie } : {}), ...(init.method === "GET" ? {} : { origin: ORIGIN }) },
+  }), headers);
+  async send(r: Partial<SendRequest> = {}) {
+    const api = this.api();
+    return sendPackage(api, await api.json<SendContext>("GET", "/packages/context"), {
+      files: [file("a.txt", "hello")], message: "", expiresInDays: 7, notify: false, links: [], enrolls: [], recipients: [], ...r,
+    }, []);
+  }
+
+  async register(optionsPath: string, input: unknown): Promise<Reply> {
+    await this.auth.init();
+    const o = await this.call("POST", optionsPath, input);
+    if (o.status !== 200) return o;
+    this.tenantId = o.body.tenantId;
+    return this.call("POST", "/api/auth/register/verify", {
+      challengeId: o.body.challengeId, response: await this.auth.register(o.body.options.challenge, ORIGIN, "localhost"), publicKey: toBase64Url(this.identity().publicKey),
+    });
+  }
+  async login(slug: string): Promise<Reply> {
+    const o = await this.call("POST", "/api/auth/login/options", { slug });
+    if (o.status !== 200) return o;
+    return this.call("POST", "/api/auth/login/verify", { challengeId: o.body.challengeId, response: await this.auth.authenticate(o.body.options.challenge, ORIGIN, "localhost") });
+  }
+}
+
+export class Fixture {
+  readonly dir = mkdtempSync(join(tmpdir(), "fumibako-test-"));
+  readonly db = openDatabase(join(this.dir, "db.sqlite"));
+  /** Tests move the clock instead of waiting. */
+  clock = Date.UTC(2027, 0, 5);
+  readonly deps: Deps;
+  readonly app;
+  constructor(config: Partial<Config> = {}, over: Partial<Deps> = {}) {
+    this.deps = { db: this.db, config: testConfig({ dataDir: this.dir, ...config }), blobs: new DiskBlobStore(join(this.dir, "blobs")), now: () => this.clock, setupToken: "setup-token", ...over };
+    this.app = createApp(this.deps);
+  }
+  client = () => new Client(this);
+  async owner(slug = "acme"): Promise<Client> {
+    const c = this.client();
+    const r = await c.register("/api/auth/setup/options", { token: "setup-token", orgName: "Acme", slug, email: "owner@example.com", name: "Owner" });
+    if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+    return c;
+  }
+  async join(owner: Client, email: string, role: "owner" | "member" = "member"): Promise<Client> {
+    const inv = await owner.call("POST", "/api/members/invites", { email, role });
+    const c = this.client();
+    const r = await c.register("/api/auth/invite/options", { token: inv.body.url.split("#")[1], name: email });
+    if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+    return c;
+  }
+  close(): void {
+    this.db.close();
+    rmSync(this.dir, { recursive: true, force: true });
+  }
+}
