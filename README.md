@@ -11,7 +11,7 @@ Fumibako is a self-hosted, end-to-end encrypted file delivery server. Files are 
 ## What it does
 
 - **Deliver to a person, not to a link.** The first time, your recipient opens a link you mail them, confirms a code and creates a passkey. After that, a passkey is all they need.
-- **Or make a link**, with an optional passphrase, a limit on how often it can be opened, and an expiry date.
+- **Or make a link.** Whoever has it can open the files without a passkey, so you can add a passphrase, a limit on how often it can be opened, and an expiry date.
 - **Keys come from passkeys.** The WebAuthn PRF extension gives each person a key pair that no server stores, encrypted or otherwise.
 - **Post-quantum key exchange.** Keys are wrapped with X-Wing (ML-KEM-768 + X25519), files with XChaCha20-Poly1305, and passphrases go through Argon2id.
 - **Tampering is noticed.** Changed, reordered, shortened or swapped files are refused; a damaged file is never saved.
@@ -22,6 +22,8 @@ Fumibako is a self-hosted, end-to-end encrypted file delivery server. Files are 
 - **Small.** One process, one SQLite file, disk or S3-compatible storage. The container has no shell, no package manager and no JavaScript source: the server is compiled ahead of time to machine code.
 
 ## Try it
+
+> The first release, v0.1.0, is being prepared. Until it is out, the image and the npm package below cannot be downloaded. To try it now, run `docker build -f Containerfile -t fumibako .` in this repository and use `fumibako` as the image name.
 
 You need Docker or Podman.
 
@@ -91,6 +93,7 @@ We would rather tell you here than have you find out later.
 | | |
 | :-- | :-- |
 | Browsers | Recent Chrome, Edge, Safari or Firefox, with a passkey provider that supports the PRF extension. If yours does not, Fumibako tells you and stops; some browsers can say so only after a passkey was saved, which you can then delete. |
+| Senders | A passkey registered on the server; an API token on the command line |
 | Server | Linux on amd64 or arm64 with Docker or Podman, or Node.js 22.13+; 512 MB of memory |
 | Limits | 1 GB and 200 files per delivery, up to 30 days, 20 recipients at a time |
 
