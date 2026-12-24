@@ -5,6 +5,7 @@ import { AppError, notFound } from "../../errors.ts";
 import { newId } from "../../ids.ts";
 import { MAX_AUDIT_KEYS } from "../../limits.ts";
 import { openGrant, type GrantRow } from "../../packages/store.ts";
+import { Scope } from "../../tenants/scope.ts";
 import { body, bytes, requireMember, type Deps, type Env } from "../context.ts";
 import { b64 } from "./packages.ts";
 
@@ -41,8 +42,8 @@ export function auditRoutes(deps: Deps): Hono<Env> {
     s.transaction(() => {
       if (s.run("UPDATE audit_keys SET revoked_at = $now WHERE id = $id AND tenant_id = $t AND revoked_at IS NULL", { now: now(), id: c.req.param("id") }) !== 1) throw notFound();
       recordEvent(s, { kind: "audit_disabled", actor: c.get("session").member.email }, now());
+      afterAuditKeyRevoked(deps, s.tenantId);
     });
-    syncAuditFlag(deps, s.tenantId);
     return c.json({ ok: true });
   });
   app.post("/packages/:id/open", requireMember(deps, { owner: true, recent: true }), (c) => {
@@ -56,7 +57,8 @@ export function auditRoutes(deps: Deps): Hono<Env> {
   return app;
 }
 
-/** Auditing is on exactly while an active key exists; also called when a key goes away with its owner. */
-export function syncAuditFlag(deps: Pick<Deps, "db">, tenantId: string): void {
+/** After any audit key was revoked: its wrapped package keys go, and auditing is on exactly while an active key exists. */
+export function afterAuditKeyRevoked(deps: Pick<Deps, "db">, tenantId: string): void {
+  new Scope(deps.db, tenantId).run("DELETE FROM grants WHERE tenant_id = $t AND kind = 'audit' AND audit_key_id IN (SELECT id FROM audit_keys WHERE tenant_id = $t AND revoked_at IS NOT NULL)");
   deps.db.query("UPDATE tenants SET audit_enabled = EXISTS (SELECT 1 FROM audit_keys WHERE tenant_id = $tenantId AND revoked_at IS NULL) WHERE id = $tenantId").run({ tenantId });
 }

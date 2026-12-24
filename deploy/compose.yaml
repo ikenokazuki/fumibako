@@ -1,0 +1,42 @@
+# DOMAIN=files.example.com docker compose -f deploy/compose.yaml up -d
+# Needs ports 80 and 443 and a DNS record for the domain. Make the key first:
+#   mkdir -m 700 deploy/secrets
+#   head -c 32 /dev/urandom > deploy/secrets/master-key && chmod 444 deploy/secrets/master-key
+services:
+  fumibako:
+    image: ghcr.io/ikenokazuki/fumibako:0.1.0
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges"]
+    pids_limit: 128
+    mem_limit: 512m
+    stop_grace_period: 15s
+    environment:
+      ORIGIN: https://${DOMAIN:?set DOMAIN to your host name}
+      TRUSTED_PROXIES: 172.30.77.2
+      # SIGNUP: invite
+      # ABUSE_CONTACT: abuse@example.com
+    volumes:
+      - data:/data
+      - ./secrets/master-key:/run/secrets/master-key:ro
+    networks: [web]
+  caddy:
+    image: docker.io/library/caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    networks:
+      web:
+        ipv4_address: 172.30.77.2
+networks:
+  web:
+    ipam:
+      config: [{ subnet: 172.30.77.0/24 }]
+volumes:
+  data:
+  caddy:

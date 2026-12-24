@@ -36,8 +36,8 @@ export function useQuestion() {
   return { ask, dialog };
 }
 
-export interface Wanted { mode: "link" | "people"; emails: string; label: string; passphrase: string; maxOpens: string }
-export const nothingWanted: Wanted = { mode: "link", emails: "", label: "", passphrase: "", maxOpens: "" };
+export interface Wanted { mode: "link" | "people"; emails: string; label: string; passphrase: string; maxOpens: string; renew: boolean }
+export const nothingWanted: Wanted = { mode: "link", emails: "", label: "", passphrase: "", maxOpens: "", renew: false };
 
 export function TargetFields({ value: v, onChange, mailEnabled }: { value: Wanted; onChange: (v: Wanted) => void; mailEnabled: boolean }) {
   const { t } = useT();
@@ -51,9 +51,12 @@ export function TargetFields({ value: v, onChange, mailEnabled }: { value: Wante
         <Check type="radio" name={name} checked={v.mode === "people"} disabled={!mailEnabled} onChange={() => set({ mode: "people" })} label={t("how.people")} hint={t(mailEnabled ? "how.people.hint" : "how.people.off")} />
       </fieldset>
       {v.mode === "people" ? (
-        <Field label={t("emails")} hint={t("emails.hint")}>
-          {(id, hint) => <textarea id={id} aria-describedby={hint} rows={3} required inputMode="email" autoCapitalize="none" spellCheck={false} value={v.emails} onChange={(e) => set({ emails: e.target.value })} />}
-        </Field>
+        <>
+          <Field label={t("emails")} hint={t("emails.hint")}>
+            {(id, hint) => <textarea id={id} aria-describedby={hint} rows={3} required inputMode="email" autoCapitalize="none" spellCheck={false} value={v.emails} onChange={(e) => set({ emails: e.target.value })} />}
+          </Field>
+          <Check checked={v.renew} onChange={(e) => set({ renew: e.target.checked })} label={t("renew")} hint={t("renew.hint")} />
+        </>
       ) : (
         <details>
           <summary>{t("link.options")}</summary>
@@ -86,6 +89,7 @@ export function useTargets() {
     }
     if (v.mode === "link") return { links: [linkOf(v)], enrolls: [], recipients: [] };
     const emails = addresses(v.emails);
+    if (v.renew) return { links: [], enrolls: emails, recipients: [] };
     const reply = await api.json<LookupReply>("POST", "/recipients/lookup", { emails });
     const trust = await withPins(prf, tenantId, (pins) => judgeRecipients(emails, reply, deriveIdentity(prf, "member", tenantId), tenantId, pins));
     const changed = trust.filter((x) => x.state === "changed").map((x) => x.email);

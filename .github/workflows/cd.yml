@@ -1,0 +1,172 @@
+name: CD
+
+on:
+  push:
+    branches: [pre-production, production]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BUN_VERSION: "1.5.0"
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  image:
+    name: Build and push (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "v$(jq -r .version package.json)" = "$GITHUB_REF_NAME"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: flatt-security/setup-takumi-guard-npm@v1
+      - name: npm audit
+        run: |
+          DIR="$(mktemp -d)"
+          cp package.json "$DIR/"
+          cd "$DIR"
+          npm install --package-lock-only --ignore-scripts --no-fund
+          npm audit --audit-level=high
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - name: Build, load and check before anything is pushed
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Containerfile
+          load: true
+          tags: fumibako:e2e
+          cache-from: type=gha,scope=${{ matrix.arch }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run scripts/verify-image.ts
+        env:
+          E2E_CONTAINER_CLI: docker
+          E2E_IMAGE: fumibako:e2e
+      - name: Push by digest
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Containerfile
+          labels: |
+            org.opencontainers.image.title=Fumibako
+            org.opencontainers.image.description=Passwordless, end-to-end encrypted, post-quantum file delivery
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+      - name: Hand over the digest and the checksums of the web client
+        run: |
+          mkdir -p out
+          echo "${{ steps.push.outputs.digest }}" > out/digest
+          ID="$(docker create fumibako:e2e)"
+          docker cp "$ID:/app/web-assets.sha256" out/
+          docker rm "$ID"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-${{ matrix.arch }}
+          path: out/
+          retention-days: 1
+
+  publish:
+    name: Tag the image and release
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: images
+      - name: Both images carry the same web client
+        run: cmp images/image-amd64/web-assets.sha256 images/image-arm64/web-assets.sha256
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - name: Tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern=v{{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=ref,event=branch
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+      - name: Join both architectures
+        id: index
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          ARGS=()
+          while read -r t; do ARGS+=(-t "$t"); done <<< "$TAGS"
+          docker buildx imagetools create "${ARGS[@]}" "$IMAGE@$(cat images/image-amd64/digest)" "$IMAGE@$(cat images/image-arm64/digest)"
+          echo "digest=$(docker buildx imagetools inspect "$(head -n1 <<< "$TAGS")" --format '{{.Manifest.Digest}}')" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: flatt-security/setup-takumi-guard-npm@v1
+        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          DIGEST: ${{ steps.index.outputs.digest }}
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run build:cli
+          mkdir assets
+          cp dist/fumibako-cli.js docs/sbom.cdx.json THIRD_PARTY_LICENSES images/image-amd64/web-assets.sha256 assets/
+          (cd assets && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS .)
+          {
+            echo "## Container image (amd64, arm64)"
+            echo
+            echo '```bash'
+            echo "docker pull ${IMAGE}:${TAG#v}"
+            echo "# or exactly this build:"
+            echo "docker pull ${IMAGE}@${DIGEST}"
+            echo '```'
+            echo
+            echo "- \`fumibako-cli.js\`: command line client for Bun 1.5+ or Node.js 22+"
+            echo "- \`web-assets.sha256\`: checksums of the web client, for \`fumibako verify-assets\`"
+            echo "- \`sbom.cdx.json\`: components and licenses (CycloneDX)"
+            echo
+            echo "Before you use it, read [what it cannot do](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/THREAT_MODEL.md)."
+          } > notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" assets/* --clobber
+          else
+            gh release create "$TAG" assets/* --title "Fumibako $TAG" --notes-file notes.md --generate-notes
+          fi

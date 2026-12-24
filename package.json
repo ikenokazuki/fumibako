@@ -10,14 +10,16 @@
     "dev:app": "bun run build:web && WEB_DIR=dist/public bun run src/main.ts",
     "build:web": "bun run src/build-web.ts",
     "test": "NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost bun test --parallel=4 --timeout 30000 tests/",
+    "test:e2e": "playwright test --config e2e/playwright.config.ts",
     "typecheck": "tsc --noEmit",
+    "build:cli": "bun build cli/main.ts --target=node --minify-syntax --outfile=dist/fumibako-cli.js",
+    "sbom": "bun run scripts/generate-sbom.ts",
     "check:licenses": "bun run scripts/check-licenses.ts"
   },
   "dependencies": {
     "@noble/ciphers": "^2.5.0",
     "@noble/hashes": "^2.5.1",
     "@noble/post-quantum": "^0.8.1",
-    "@simplewebauthn/browser": "^14.2.0",
     "@simplewebauthn/server": "^14.2.0",
     "@upyo/core": "0.6.1",
     "@upyo/smtp": "0.6.1",
@@ -27,10 +29,13 @@
     "react-router": "^8.5.4"
   },
   "devDependencies": {
+    "@peculiar/x509": "^3.1.0",
+    "@playwright/test": "1.66.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "bun-types": "1.5.0",
     "cborg": "^7.0.1",
+    "reflect-metadata": "^0.2.2",
     "typescript": "^7.1.2"
   }
 }

@@ -229,7 +229,7 @@ CREATE TABLE reports (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL REFERENCES tenants(id),
   package_id TEXT NOT NULL REFERENCES packages(id),
-  grant_id TEXT NOT NULL REFERENCES grants(id) UNIQUE,
+  grant_id TEXT NOT NULL UNIQUE,
   reason TEXT NOT NULL CHECK (reason IN ('malware', 'illegal', 'harassment', 'other')),
   detail TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'closed')),

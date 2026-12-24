@@ -1,0 +1,27 @@
+# Podman Quadlet unit. Install to ~/.config/containers/systemd/fumibako.container (rootless), then:
+#   head -c 32 /dev/urandom | podman secret create fumibako-master-key -
+#   systemctl --user daemon-reload && systemctl --user start fumibako
+[Unit]
+Description=Fumibako file delivery
+After=network-online.target
+
+[Container]
+Image=ghcr.io/ikenokazuki/fumibako:0.1.0
+PublishPort=127.0.0.1:3000:3000
+Environment=ORIGIN=https://files.example.com
+# The address your reverse proxy connects from, as the container sees it.
+#Environment=TRUSTED_PROXIES=10.0.2.2
+Secret=fumibako-master-key,type=mount,target=/run/secrets/master-key,uid=10001,gid=10001,mode=0400
+Volume=fumibako-data:/data
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+PidsLimit=128
+HealthCmd=/app/fumibako health
+PodmanArgs=--memory=512m
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=default.target

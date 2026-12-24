@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  push:
+    branches: [main, pre-production, production]
+  pull_request:
+    branches: [main, pre-production, production]
+  schedule:
+    # Weekly look for new vulnerabilities, Monday 00:00 UTC
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Compiling ahead of time is experimental in Bun, so the version is fixed here, in package.json and in the Containerfile.
+  BUN_VERSION: "1.5.0"
+
+jobs:
+  supply-chain-audit:
+    name: Dependencies (known vulnerabilities, licenses)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Set up Takumi Guard (blocks malicious packages)
+        uses: flatt-security/setup-takumi-guard-npm@v1
+      - name: npm audit
+        run: |
+          DIR="$(mktemp -d)"
+          cp package.json "$DIR/"
+          cd "$DIR"
+          npm install --package-lock-only --ignore-scripts --no-fund
+          npm audit --audit-level=high
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run check:licenses
+      - name: The list of components is up to date
+        run: bun run sbom && git diff --exit-code docs/sbom.cdx.json THIRD_PARTY_LICENSES
+
+  test:
+    name: Types, build and tests
+    needs: supply-chain-audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flatt-security/setup-takumi-guard-npm@v1
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run typecheck
+      - run: bun run build:web
+      - run: bun run build:cli
+      - run: bun run test
+
+  container-e2e:
+    name: Container and browser walkthrough (${{ matrix.arch }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            browser: true
+          # No Chrome for Linux on arm64: the image is built and started there.
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            browser: false
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flatt-security/setup-takumi-guard-npm@v1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Containerfile
+          push: false
+          load: true
+          tags: fumibako:e2e
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+      - name: Check the image
+        run: bun run scripts/verify-image.ts
+        env:
+          E2E_CONTAINER_CLI: docker
+          E2E_IMAGE: fumibako:e2e
+      - name: Browser walkthrough with the Chrome on the runner
+        if: matrix.browser
+        run: bun run test:e2e
+        env:
+          E2E_CONTAINER_CLI: docker
+          E2E_IMAGE: fumibako:e2e
+      - name: Keep traces and screenshots
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ matrix.arch }}
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7

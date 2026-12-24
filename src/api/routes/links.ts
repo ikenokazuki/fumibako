@@ -48,11 +48,10 @@ export function linkRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
     const { s, tenant, grant } = findGrant(deps, c.req.param("id"), ["link", "enroll"]);
     const p = getPackage(s, grant.package_id);
     assertDeliverable(p, now());
-    if (grant.state === "used") throw new AppError(410, "ALREADY_ENROLLED");
     if (grant.max_opens !== null && grant.opens >= grant.max_opens) throw new AppError(410, "LINK_USED_UP");
     const sender = s.get<{ name: string }>("SELECT name FROM members WHERE id = $id AND tenant_id = $t", { id: p.member_id })!;
     return c.json({
-      kind: grant.kind, tenantId: tenant.id, packageId: p.id, orgName: tenant.name, senderName: sender.name, audited: p.audited === 1, expiresAt: p.expires_at, size: p.size, salt: b64(grant.salt),
+      kind: grant.kind, tenantId: tenant.id, packageId: p.id, orgName: tenant.name, senderName: sender.name, audited: p.audited === 1, expiresAt: p.expires_at, size: p.size, salt: b64(grant.salt), enrolled: grant.state === "used",
     });
   });
 

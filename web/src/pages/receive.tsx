@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router";
+import { Navigate, useParams } from "react-router";
 import { ApiError } from "../../../shared/client/api.ts";
 import { enroll, receive, receiveOptions, requestCode, type ReceiveInfo } from "../../../shared/client/enroll.ts";
 import { parseLinkKey, type LinkInfo, type OpenedPackage } from "../../../shared/client/receive.ts";
@@ -126,7 +126,7 @@ export function Enroll() {
   return (
     <Page title={t("receive.title")} narrow>
       {pkg ? <><p>{t("enroll.done")}</p><Opened pkg={pkg} /></> : (
-        <Loaded from={info}>{(i) => (
+        <Loaded from={info}>{(i) => i.enrolled ? <Navigate to={`/r/${i.packageId}`} replace /> : (
           <>
             <From info={i} />
             {email === null ? (

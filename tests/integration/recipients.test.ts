@@ -78,7 +78,8 @@ describe("first delivery", () => {
     const c = f.client();
     const st = await start(c, s.enrolls[0]!.url);
     await enroll(c.api(), c.passkeys, { ...st, code: mailedCode(), existing: false });
-    expect((await f.client().call("GET", `/api/links/${l.grantId}`)).body.error).toBe("ALREADY_ENROLLED");
+    expect((await f.client().call("GET", `/api/links/${l.grantId}`)).body.enrolled).toBe(true);
+    expect((await f.client().call("POST", `/api/enroll/${l.grantId}/code`, { authToken: toBase64Url(new Uint8Array(32)) })).body.error).toBe("ALREADY_ENROLLED");
   });
   test("two people racing for one link: one wins, and the other changes nothing", async () => {
     const url = (await o.send({ enrolls: [BOB] })).enrolls[0]!.url;
@@ -176,8 +177,10 @@ describe("audit", () => {
   });
   test("removing the last key turns auditing off", async () => {
     await o.call("POST", "/api/audit/keys", { publicKey: toBase64Url(o.identity("audit").publicKey) });
+    await o.send({ links: [{}] });
     const { keys } = (await o.call("GET", "/api/audit")).body;
     await o.call("DELETE", `/api/audit/keys/${keys[0].id}`);
+    expect(f.db.query("SELECT count(*) n FROM grants WHERE kind = 'audit'").get()).toEqual({ n: 0 });
     expect((await o.call("GET", "/api/packages/context")).body.auditKeys).toEqual([]);
     expect(await code(o.send({ links: [{}] }))).toBe("OK");
   });

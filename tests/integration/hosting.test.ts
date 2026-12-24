@@ -72,9 +72,11 @@ test("reports need an opened package, count once, and let the operator revoke", 
   expect((await report(p.ticket)).body.error).toBe("ALREADY_REPORTED");
   await f.deps.mailer.settled();
   expect(f.mails.at(-1)!.to).toBe("abuse@host.example");
+  // The report outlives the recipient it came from.
+  expect((await b.call("DELETE", `/api/packages/${Buffer.from(p.packageId).toString("base64url")}/grants/${l.grantId}`)).status).toBe(200);
   const { reports } = (await o.call("GET", "/api/operator/reports")).body;
   await o.call("POST", `/api/operator/reports/${reports[0].id}`, { action: "revoke" });
-  expect((await c.call("GET", `/api/links/${l.grantId}`)).body.error).toBe("REVOKED");
+  expect(f.db.query("SELECT state FROM packages").get()).toEqual({ state: "revoked" });
 });
 
 test("an API token can send and nothing else, and stops when removed", async () => {

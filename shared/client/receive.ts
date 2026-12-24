@@ -17,6 +17,8 @@ export interface LinkInfo {
   expiresAt: number;
   size: number;
   salt: string | null;
+  /** This first-time link was used; the package now opens with the passkey. */
+  enrolled: boolean;
 }
 export interface OpenedReply {
   packageId: string;
