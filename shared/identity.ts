@@ -1,0 +1,61 @@
+// Keys that come from a passkey. The PRF output and every secret key stay in the client.
+import { hmac } from "@noble/hashes/hmac.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { ml_kem768_x25519 as xwing } from "@noble/post-quantum/hybrid.js";
+import { concat, equalBytes, utf8 } from "./bytes.ts";
+import { assertPackageId, hkdf, label } from "./kdf.ts";
+import { PUBLIC_KEY_SIZE } from "./wrap.ts";
+
+/** Input of the WebAuthn PRF extension. Fixed: changing it changes every key. */
+export const PRF_SALT: Uint8Array = sha256(utf8("fumibako/prf/v1"));
+
+export type IdentityPurpose = "member" | "recipient" | "audit";
+export interface Identity {
+  publicKey: Uint8Array;
+  secretKey: Uint8Array;
+}
+
+const NO_SALT = new Uint8Array(0);
+
+/** The organization id is part of the key, so organizations cannot match the same person by public key. */
+export function deriveIdentity(prfOutput: Uint8Array, purpose: IdentityPurpose, tenantId: string): Identity {
+  if (prfOutput.length !== 32) throw new Error("INVALID_PRF_OUTPUT");
+  const seed = hkdf(prfOutput, NO_SALT, concat(label("user-key"), utf8(purpose), new Uint8Array(1), utf8(tenantId)));
+  const { publicKey, secretKey } = xwing.keygen(seed);
+  return { publicKey, secretKey };
+}
+
+/** Encrypts the sender's list of recipient key fingerprints. */
+export function derivePinKey(prfOutput: Uint8Array, tenantId: string): Uint8Array {
+  if (prfOutput.length !== 32) throw new Error("INVALID_PRF_OUTPUT");
+  return hkdf(prfOutput, NO_SALT, concat(label("pins"), utf8(tenantId)));
+}
+
+export interface EnrollmentClaim {
+  tenantId: string;
+  packageId: Uint8Array;
+  email: string;
+  publicKey: Uint8Array;
+}
+
+/** Proves that the holder of the link key registered this public key. The server cannot make it. */
+export function enrollmentTag(enrollKey: Uint8Array, c: EnrollmentClaim): Uint8Array {
+  assertPackageId(c.packageId);
+  if (c.publicKey.length !== PUBLIC_KEY_SIZE) throw new Error("INVALID_PUBLIC_KEY");
+  if (c.tenantId.includes("\0") || c.email.includes("\0")) throw new Error("INVALID_CLAIM");
+  const zero = new Uint8Array(1);
+  return hmac(sha256, enrollKey, concat(label("enrollment"), utf8(c.tenantId), zero, c.packageId, utf8(c.email.toLowerCase()), zero, c.publicKey));
+}
+
+export function verifyEnrollmentTag(enrollKey: Uint8Array, c: EnrollmentClaim, tag: Uint8Array): boolean {
+  return equalBytes(enrollmentTag(enrollKey, c), tag);
+}
+
+export const fingerprint = (publicKey: Uint8Array): Uint8Array => sha256(publicKey);
+
+/** 12 decimal digits in groups of 4, for two people to compare. */
+export function confirmationNumber(publicKey: Uint8Array): string {
+  const h = sha256(concat(label("confirm"), publicKey));
+  const n = new DataView(h.buffer, h.byteOffset).getBigUint64(0) % 1_000_000_000_000n;
+  return n.toString().padStart(12, "0").replace(/(\d{4})(?=\d)/g, "$1 ");
+}
