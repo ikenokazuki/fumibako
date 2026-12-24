@@ -56,13 +56,19 @@ export async function registrationOptions(
   return { challengeId: saveChallenge(db, { ...r, challenge: options.challenge }, now), tenantId: r.tenantId, options };
 }
 
-export async function verifyRegistration(config: Config, challenge: string, response: RegistrationResponseJSON): Promise<StoredPasskey> {
+/** The addresses a passkey is registered for, in any organization. */
+export const passkeyAddresses = (db: Database, credentialId: string): string[] =>
+  (db.query("SELECT coalesce(r.email, m.email) AS email FROM passkeys p LEFT JOIN recipients r ON r.id = p.recipient_id LEFT JOIN members m ON m.id = p.member_id WHERE p.credential_id = $credentialId").all({ credentialId }) as { email: string }[]).map((r) => r.email);
+
+export async function verifyRegistration(db: Database, config: Config, challenge: string, response: RegistrationResponseJSON): Promise<StoredPasskey> {
   refusePrfOutput(response);
   const v = await verifyRegistrationResponse({
     response, expectedChallenge: challenge, expectedOrigin: config.origin, expectedRPID: config.rpId, requireUserVerification: true,
   }).catch(() => null);
   if (!v?.verified) throw new AppError(400, "PASSKEY_INVALID");
   const c = v.registrationInfo.credential;
+  // A new passkey has a new id. One that is known would let two people answer to the same passkey.
+  if (passkeyAddresses(db, c.id).length) throw new AppError(400, "PASSKEY_INVALID");
   return { credential_id: c.id, public_key: c.publicKey, counter: c.counter, transports: JSON.stringify(c.transports ?? []) };
 }
 

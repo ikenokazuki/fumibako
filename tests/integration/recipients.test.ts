@@ -98,14 +98,15 @@ describe("first delivery", () => {
     await o.call("DELETE", "/api/operator/mail");
     expect(await code(o.send({ enrolls: [BOB] }))).toBe("MAIL_DISABLED");
   });
-  test("one passkey serves two addresses in the same organization", async () => {
-    const { client: bob } = await enrolled();
-    const first = await judge(o);
-    if (first.state !== "trusted") throw new Error(first.state);
-    const earlier = await o.send({ recipients: [first] });
-    const second = await enrolled(o, "bob.work@example.net", bob, "existing");
-    expect(await text(bob, second.package)).toBe("hello");
-    for (const id of [earlier.packageId, (await o.send({ recipients: [first] })).packageId, second.sent.packageId]) expect(await text(bob, await openAgain(bob, id))).toBe("hello");
+  test("a passkey belongs to one address", async () => {
+    const { client: bob, sent } = await enrolled();
+    const l = await start(bob, (await o.send({ enrolls: ["dave@example.net"] })).enrolls[0]!.url);
+    const c = mailedCode();
+    expect(await code(enroll(bob.api(), bob.passkeys, { ...l, code: c, passkey: "existing" }))).toBe("PASSKEY_OTHER_ADDRESS");
+    // The refusal uses nothing up: the right person goes on with the same link and code.
+    const dave = f.client();
+    expect(await text(dave, await enroll(dave.api(), dave.passkeys, { ...l, code: c, passkey: "new" }))).toBe("hello");
+    expect(await text(bob, await openAgain(bob, sent.packageId))).toBe("hello");
   });
 });
 

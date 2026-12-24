@@ -3,7 +3,7 @@ import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simp
 import { Hono } from "hono";
 import { PUBLIC_KEY_SIZE } from "../../../shared/wrap.ts";
 import { recordEvent } from "../../audit/events.ts";
-import { authenticationOptions, registrationOptions, takeChallenge, verifyAuthentication, verifyRegistration, type StoredPasskey } from "../../auth/webauthn.ts";
+import { authenticationOptions, passkeyAddresses, registrationOptions, takeChallenge, verifyAuthentication, verifyRegistration, type StoredPasskey } from "../../auth/webauthn.ts";
 import { AppError } from "../../errors.ts";
 import { hashToken, newId, sameHash } from "../../ids.ts";
 import { DAY, MAX_RECIPIENTS } from "../../limits.ts";
@@ -108,15 +108,18 @@ export function enrollRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
   app.post("/verify", async (c) => {
     const b = await body(c, { challengeId: str(64), response: obj<RegistrationResponseJSON | AuthenticationResponseJSON>, publicKey: bytes(PUBLIC_KEY_SIZE), tag: bytes(32), wrapped: bytes(1193) });
     const ch = takeChallenge<EnrollData>(db, b.challengeId, "enroll", now());
+    const s = new Scope(db, ch.tenantId);
     let passkey: StoredPasskey;
-    if (ch.data.passkey !== "existing") passkey = await verifyRegistration(config, ch.challenge, b.response as RegistrationResponseJSON);
+    if (ch.data.passkey !== "existing") passkey = await verifyRegistration(db, config, ch.challenge, b.response as RegistrationResponseJSON);
     else {
       // A passkey belongs to this site, not to one organization, so any organization's record of it can verify it.
       const known = db.query("SELECT * FROM passkeys WHERE credential_id = $cid LIMIT 1").get({ cid: String(b.response.id) }) as StoredPasskey | null;
       if (!known) throw new AppError(401, "PASSKEY_UNKNOWN");
       passkey = { ...known, counter: await verifyAuthentication(config, ch.challenge, b.response as AuthenticationResponseJSON, known) };
+      // On a shared computer people pick someone else's passkey by mistake, and that person could then open their files.
+      const grant = s.get<{ email: string }>("SELECT email FROM grants WHERE id = $id AND tenant_id = $t", { id: ch.data.grantId });
+      if (!grant || !passkeyAddresses(db, known.credential_id).includes(grant.email)) throw new AppError(409, "PASSKEY_OTHER_ADDRESS");
     }
-    const s = new Scope(db, ch.tenantId);
     const { opened, address, owner } = s.transaction(() => {
       const at = now();
       const g = s.get<GrantRow>("UPDATE grants SET state = 'used', used_at = $at, wrapped = NULL, auth_hash = NULL, enrollment_tag = $tag, opens = 1 WHERE id = $id AND tenant_id = $t AND state = 'active' RETURNING *", { at, id: ch.data.grantId, tag: b.tag });

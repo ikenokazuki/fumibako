@@ -100,7 +100,7 @@ export function authRoutes(deps: Deps): Hono<Env> {
   app.post("/register/verify", async (c) => {
     const b = await body(c, { challengeId: str(64), response: obj<RegistrationResponseJSON>, publicKey: bytes(PUBLIC_KEY_SIZE) });
     const ch = takeChallenge<RegisterData>(db, b.challengeId, "register", now());
-    const passkey = await verifyRegistration(config, ch.challenge, b.response);
+    const passkey = await verifyRegistration(db, config, ch.challenge, b.response);
     const s = new Scope(db, ch.tenantId);
     const d = ch.data;
     const memberId = s.transaction(() => {

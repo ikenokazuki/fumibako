@@ -99,7 +99,7 @@ export function linkRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
     const b = await body(c, { challengeId: str(64), response: obj<AuthenticationResponseJSON> });
     const ch = takeChallenge<{ packageId: string }>(deps.db, b.challengeId, "receive", now());
     const s = new Scope(deps.db, ch.tenantId);
-    // One passkey may serve several addresses of the same person; each has a row with the same key.
+    // Looked up by credential, not by row: early registrations may share one passkey between two addresses.
     const cid = String(b.response.id);
     const row = s.get<StoredPasskey>("SELECT * FROM passkeys WHERE tenant_id = $t AND recipient_id IS NOT NULL AND credential_id = $cid ORDER BY counter DESC LIMIT 1", { cid });
     if (!row) throw new AppError(401, "PASSKEY_UNKNOWN");

@@ -19,6 +19,8 @@ Use a link when it should be quick, and specific people when it matters who open
 
 The first delivery to a person uses a registration link that does contain a key. Someone who sees both this link and the code before the recipient has registered can take the recipient's place.
 
+After that, the passkey decides who can open files, not the mailbox: reading the recipient's mail is no longer enough. A passkey is registered for one address only, so a second address needs a passkey of its own.
+
 ## Why senders need a passkey
 
 - **The sender's keys come from it.** They are used to show a link again or to add a recipient later. They are not stored on the server.
