@@ -100,6 +100,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          # Without a pattern it also fetches the build records of docker/build-push-action, which it cannot unpack.
+          pattern: image-*
           path: images
       - name: Both images carry the same web client
         run: cmp images/image-amd64/web-assets.sha256 images/image-arm64/web-assets.sha256
