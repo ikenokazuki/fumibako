@@ -31,6 +31,15 @@ export function derivePinKey(prfOutput: Uint8Array, tenantId: string): Uint8Arra
   return hkdf(prfOutput, NO_SALT, concat(label("pins"), utf8(tenantId)));
 }
 
+/**
+ * Encrypts the keys of first-time links for the sender. A key that only the sender's client has, not the sender's public
+ * key: anyone could encrypt to that, and then prove any recipient key with a link key of their own.
+ */
+export function deriveEnrollBoxKey(prfOutput: Uint8Array, tenantId: string): Uint8Array {
+  if (prfOutput.length !== 32) throw new Error("INVALID_PRF_OUTPUT");
+  return hkdf(prfOutput, NO_SALT, concat(label("sent-enroll"), utf8(tenantId)));
+}
+
 export interface EnrollmentClaim {
   tenantId: string;
   packageId: Uint8Array;
@@ -53,9 +62,10 @@ export function verifyEnrollmentTag(enrollKey: Uint8Array, c: EnrollmentClaim, t
 
 export const fingerprint = (publicKey: Uint8Array): Uint8Array => sha256(publicKey);
 
-/** 12 decimal digits in groups of 4, for two people to compare. */
+/** 30 decimal digits in groups of 5, for two people to compare. Long enough that nobody can search for a second key with the same number. */
 export function confirmationNumber(publicKey: Uint8Array): string {
   const h = sha256(concat(label("confirm"), publicKey));
-  const n = new DataView(h.buffer, h.byteOffset).getBigUint64(0) % 1_000_000_000_000n;
-  return n.toString().padStart(12, "0").replace(/(\d{4})(?=\d)/g, "$1 ");
+  const view = new DataView(h.buffer, h.byteOffset);
+  const n = ((view.getBigUint64(0) << 64n) | view.getBigUint64(8)) % 10n ** 30n;
+  return n.toString().padStart(30, "0").replace(/(\d{5})(?=\d)/g, "$1 ");
 }

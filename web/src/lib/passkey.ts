@@ -34,18 +34,25 @@ const common = (c: PublicKeyCredential) => ({ id: c.id, rawId: text(c.rawId), ty
 export const browserPasskeys: Passkeys = {
   async create(input): Promise<PasskeyResult> {
     const o = input as CreateJson;
+    const can = await window.PublicKeyCredential?.getClientCapabilities?.().catch(() => null);
+    if ((can as Record<string, boolean> | null | undefined)?.["extension:prf"] === false) throw new ApiError(0, "PRF_UNAVAILABLE");
     const c = await prompt<PublicKeyCredential>(() => navigator.credentials.create({
       publicKey: { ...o, challenge: bin(o.challenge), user: { ...o.user, id: bin(o.user.id) }, excludeCredentials: descriptors(o.excludeCredentials), extensions },
     }));
     let prf = prfOf(c);
-    if (!prf) {
-      if ((c.getClientExtensionResults() as { prf?: { enabled?: boolean } }).prf?.enabled === false) throw new ApiError(0, "PRF_UNAVAILABLE");
-      // Many authenticators give the output only when signing in. This local challenge is never sent anywhere.
-      prf = prfOf(await prompt<PublicKeyCredential>(() => navigator.credentials.get({
-        publicKey: { challenge: randomBytes(32) as Uint8Array<ArrayBuffer>, rpId: o.rp.id!, userVerification: "required", allowCredentials: [{ id: c.rawId, type: "public-key" }], extensions },
-      })));
+    try {
+      if (!prf && (c.getClientExtensionResults() as { prf?: { enabled?: boolean } }).prf?.enabled !== false) {
+        // Many authenticators give the output only when signing in. This local challenge is never sent anywhere.
+        prf = prfOf(await prompt<PublicKeyCredential>(() => navigator.credentials.get({
+          publicKey: { challenge: randomBytes(32) as Uint8Array<ArrayBuffer>, rpId: o.rp.id!, userVerification: "required", allowCredentials: [{ id: c.rawId, type: "public-key" }], extensions },
+        })));
+      }
+      if (!prf) throw new ApiError(0, "PRF_UNAVAILABLE");
+    } catch (e) {
+      // The provider already keeps a passkey that nobody will use; browsers that can, remove it.
+      await (PublicKeyCredential as unknown as { signalUnknownCredential?: (x: object) => Promise<void> }).signalUnknownCredential?.({ rpId: o.rp.id, credentialId: c.id }).catch(() => {});
+      throw e;
     }
-    if (!prf) throw new ApiError(0, "PRF_UNAVAILABLE");
     const r = c.response as AuthenticatorAttestationResponse;
     return { prf, response: { ...common(c), response: { clientDataJSON: text(r.clientDataJSON), attestationObject: text(r.attestationObject), transports: r.getTransports?.() ?? [] } } };
   },

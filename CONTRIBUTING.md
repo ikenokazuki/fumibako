@@ -23,7 +23,7 @@ Before you open a pull request:
 
 ```bash
 bun run typecheck
-bun run build:web
+bun run build:npm && bun run scripts/verify-npm.ts
 bun run test
 bun run check:licenses
 ```

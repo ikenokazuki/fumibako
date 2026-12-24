@@ -40,20 +40,35 @@ Open the setup link from the log. Passkeys work on `http://localhost` and on `ht
 For a real server with HTTPS, use [deploy/compose.yaml](deploy/compose.yaml):
 
 ```bash
-DOMAIN=files.example.com docker compose -f deploy/compose.yaml up -d
-docker compose -f deploy/compose.yaml logs fumibako
+cd deploy
+mkdir -m 700 secrets
+head -c 32 /dev/urandom > secrets/master-key && chmod 444 secrets/master-key
+echo DOMAIN=files.example.com > .env
+docker compose up -d
+docker compose logs fumibako
 ```
 
 Mail, single sign-on, S3 storage, backups and hosting for others are described in [Operations](docs/OPERATIONS.md).
 
-## From the command line
+## Without containers
 
-`fumibako-cli.js` is attached to every release and runs with Bun 1.5+ or Node.js 22+.
+The same server is an npm package. It needs Node.js 22.13+ or Bun 1.5+, brings everything with it and installs no other packages:
 
 ```bash
+npx fumibako serve
+```
+
+This starts on `http://localhost:3000` and keeps its data in `./fumibako-data`. On a virtual machine such as Amazon EC2, run it as a service behind an HTTPS proxy, with files on the disk or in S3: see [Operations](docs/OPERATIONS.md#without-containers). To mount it in a Node.js server of your own, use `createFumibako()` from the package.
+
+It keeps its records in SQLite, so it needs **one running process with a disk that lasts**. Platforms without one, such as Cloud Functions, Cloud Run or AWS Lambda, are not supported yet.
+
+## From the command line
+
+```bash
+npm install -g fumibako
 export FUMIBAKO_TOKEN=...        # made in the web client under "API tokens"
-node fumibako-cli.js send report.csv --server https://files.example.com
-node fumibako-cli.js receive --dir ./in     # asks for the link, so the key stays out of your shell history
+fumibako send report.csv --server https://files.example.com
+fumibako receive --dir ./in     # asks for the link, so the key stays out of your shell history
 ```
 
 ## What it cannot do
@@ -73,8 +88,8 @@ The [threat model](docs/THREAT_MODEL.md) has the details.
 
 | | |
 | :-- | :-- |
-| Browsers | Recent Chrome, Edge, Safari or Firefox, with a passkey provider that supports the PRF extension. If yours does not, Fumibako says so before anything is created. |
-| Server | Linux on amd64 or arm64, Docker or Podman, 512 MB of memory |
+| Browsers | Recent Chrome, Edge, Safari or Firefox, with a passkey provider that supports the PRF extension. If yours does not, Fumibako tells you and stops; some browsers can say so only after a passkey was saved, which you can then delete. |
+| Server | Linux on amd64 or arm64 with Docker or Podman, or Node.js 22.13+; 512 MB of memory |
 | Limits | 1 GB and 200 files per delivery, up to 30 days, 20 recipients at a time |
 
 ## Contributing

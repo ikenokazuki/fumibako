@@ -66,6 +66,8 @@ export function ssoRoutes(deps: Deps): Hono<Env> {
     const { member } = c.get("session");
     if (required && ssoLogin(deps, c, s.tenantId)?.email !== member.email) throw new AppError(409, "SSO_NOT_TESTED");
     db.query("UPDATE tenants SET sso_required = $on WHERE id = $id").run({ on: required ? 1 : 0, id: s.tenantId });
+    // Everyone else signs in again, now through the provider.
+    if (required) s.run("DELETE FROM sessions WHERE tenant_id = $t AND token_hash <> $mine", { mine: c.get("session").tokenHash });
     recordEvent(s, { kind: "sso_changed", actor: member.email, detail: { required: required ? 1 : 0 } }, now());
     return c.json({ ok: true });
   });

@@ -44,6 +44,19 @@
     },
     {
       "type": "library",
+      "name": "@hono/node-server",
+      "version": "2.1.13",
+      "purl": "pkg:npm/%40hono/node-server@2.1.13",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "@levischuck/tiny-cbor",
       "version": "0.2.13",
       "purl": "pkg:npm/%40levischuck/tiny-cbor@0.2.13",

@@ -11,6 +11,8 @@ export interface Passkeys {
   create(options: unknown): Promise<PasskeyResult>;
   get(options: unknown): Promise<PasskeyResult>;
 }
+/** `replace`: the person lost the passkey this address was registered with; earlier deliveries can no longer be opened. */
+export type PasskeyChoice = "new" | "existing" | "replace";
 interface OptionsReply { challengeId: string; tenantId: string; options: unknown; email: string; wrapped: string }
 
 const proofOf = (linkKey: Uint8Array, info: LinkInfo) => deriveLink(linkKey, fromBase64Url(info.packageId));
@@ -20,12 +22,12 @@ export function requestCode(api: Api, grantId: string, linkKey: Uint8Array, info
 }
 
 /** Registers this person's key, vouched for with the link key, and opens the package. */
-export async function enroll(api: Api, passkeys: Passkeys, e: { grantId: string; linkKey: Uint8Array; info: LinkInfo; code: string; existing: boolean }): Promise<OpenedPackage> {
+export async function enroll(api: Api, passkeys: Passkeys, e: { grantId: string; linkKey: Uint8Array; info: LinkInfo; code: string; passkey: PasskeyChoice }): Promise<OpenedPackage> {
   const id = fromBase64Url(e.info.packageId);
   const link = proofOf(e.linkKey, e.info);
-  const o = await api.json<OptionsReply>("POST", `/enroll/${e.grantId}/options`, { authToken: toBase64Url(link.authToken), code: e.code, existing: e.existing });
+  const o = await api.json<OptionsReply>("POST", `/enroll/${e.grantId}/options`, { authToken: toBase64Url(link.authToken), code: e.code, passkey: e.passkey });
   const packageKey = openWithLink(link.wrapKey, fromBase64Url(o.wrapped), id);
-  const { response, prf } = await (e.existing ? passkeys.get(o.options) : passkeys.create(o.options));
+  const { response, prf } = await (e.passkey === "existing" ? passkeys.get(o.options) : passkeys.create(o.options));
   const me = deriveIdentity(prf, "recipient", e.info.tenantId);
   const tag = enrollmentTag(deriveEnrollKey(e.linkKey, id), { tenantId: e.info.tenantId, packageId: id, email: o.email, publicKey: me.publicKey });
   const r = await api.json<OpenedReply>("POST", "/enroll/verify", {

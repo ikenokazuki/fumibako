@@ -45,6 +45,11 @@ test("receives what the web client sent, without overwriting, and leaves nothing
   expect(Buffer.compare(readFileSync(join(to, "big.bin")), big)).toBe(0);
   expect((await cli(["receive", url.split("#")[0]!])).err).toContain("cut off");
 });
+test("the link and the passphrase can both come from a pipe", async () => {
+  const s = await o.send({ files: [file("p.txt", "piped")], links: [{ passphrase: "合言葉" }] });
+  expect(await cli(["receive", "--dir", join(dir, "piped")], { stdin: `${local(s.links[0]!.url)}\n合言葉\n` })).toMatchObject({ code: 0 });
+  expect(readFileSync(join(dir, "piped/p.txt"), "utf8")).toBe("piped");
+});
 test("a damaged file gets no name", async () => {
   const s = await o.send({ files: [file("x.bin", new Uint8Array(2 * CHUNK_SIZE))], links: [{}] });
   const blobs = join(f.dir, "blobs");
@@ -65,6 +70,7 @@ test("sends with a token, but not for a server that swaps the sender's key or ad
   expect(s.out).toMatch(/\/l\/[\w-]{22}#[\w-]{43}$/);
   await cli(["receive", s.out, "--dir", join(dir, "out")]);
   expect(readFileSync(join(dir, "out/report.csv"), "utf8")).toBe("1,2,3");
+  for (const wrong of [["--max-opens", "1x"], ["--max-opens", "0"], ["--max-opens", "2000"], ["--days", "31"]]) expect([wrong, await cli([...args, ...wrong], { env })]).toMatchObject([wrong, { code: 1, out: "" }]);
   const swapped = await cli(args, { env: { FUMIBAKO_TOKEN: cliToken(token, f.client().identity("audit").publicKey) } });
   expect(swapped).toMatchObject({ code: 1, out: "" });
   const audit = o.identity("audit").publicKey;

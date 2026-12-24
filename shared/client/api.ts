@@ -30,3 +30,19 @@ export class Api {
     return (await this.raw(method, path, { ...init, signal })).json() as Promise<T>;
   }
 }
+
+export const RETRY_DELAYS = [1000, 3000, 9000];
+/** Tries again after a lost connection or a server error; every other answer is final. */
+export async function retrying<T>(attempt: () => Promise<T>, signal: AbortSignal | undefined, delays = RETRY_DELAYS): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await attempt();
+    } catch (e) {
+      const temporary = e instanceof ApiError && (e.status === 0 || e.status >= 500);
+      const delay = delays[i];
+      if (!temporary || delay === undefined) throw e;
+      await new Promise((r) => setTimeout(r, delay));
+      signal?.throwIfAborted();
+    }
+  }
+}

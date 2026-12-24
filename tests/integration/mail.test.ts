@@ -70,6 +70,14 @@ describe("settings", () => {
     expect(JSON.stringify(f.db.query("SELECT * FROM mail_settings").all())).not.toContain("relay-password");
     expect((await put({ host: "other.example", password: undefined })).body.error).toBe("PASSWORD_REQUIRED");
   });
+  test("an own relay that is off does not fall back to the server's", async () => {
+    await f.enableMail(o);
+    expect(f.deps.mailer.enabled(o.tenantId)).toBe(true);
+    await put();
+    expect(f.deps.mailer.enabled(o.tenantId)).toBe(false);
+    await o.call("DELETE", "/api/mail");
+    expect(f.deps.mailer.enabled(o.tenantId)).toBe(true);
+  });
   test("members cannot read or change them", async () => {
     const m = await f.join(o, "m@example.com");
     expect((await m.call("GET", "/api/mail")).status).toBe(403);

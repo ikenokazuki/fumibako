@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { runAdmin } from "./admin.ts";
 import { loadConfig } from "./config.ts";
 import { openDatabase } from "./db/database.ts";
+import { stopOnSignal } from "./instance.ts";
 import { startServer } from "./server.ts";
 
 const args = process.argv.slice(2);
@@ -22,12 +23,4 @@ if (args.length > 0) {
   }
 }
 
-const server = startServer(process.env);
-let stopping = false;
-const stop = () => {
-  if (stopping) return;
-  stopping = true;
-  void server.stop().then(() => process.exit(0));
-};
-process.on("SIGTERM", stop);
-process.on("SIGINT", stop);
+stopOnSignal(startServer(process.env).stop);

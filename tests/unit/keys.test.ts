@@ -88,8 +88,8 @@ describe("identities", () => {
     expect(verifyEnrollmentTag(key, { ...claim, publicKey: deriveIdentity(prf, "recipient", "t2").publicKey }, tag)).toBe(false);
     expect(verifyEnrollmentTag(deriveEnrollKey(newLinkKey(), id), claim, tag)).toBe(false);
   });
-  test("the confirmation number is 12 digits in groups of 4", () => {
-    expect(confirmationNumber(deriveIdentity(prf, "audit", "t1").publicKey)).toMatch(/^\d{4} \d{4} \d{4}$/);
+  test("the confirmation number is 30 digits in groups of 5", () => {
+    expect(confirmationNumber(deriveIdentity(prf, "audit", "t1").publicKey)).toMatch(/^\d{5}( \d{5}){5}$/);
   });
 });
 

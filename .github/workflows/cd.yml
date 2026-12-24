@@ -14,8 +14,13 @@ env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
+  # Tags do not start CI by themselves.
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   image:
     name: Build and push (${{ matrix.arch }})
+    needs: checks
     strategy:
       matrix:
         include:
@@ -36,13 +41,6 @@ jobs:
         with:
           node-version: "22"
       - uses: flatt-security/setup-takumi-guard-npm@v1
-      - name: npm audit
-        run: |
-          DIR="$(mktemp -d)"
-          cp package.json "$DIR/"
-          cd "$DIR"
-          npm install --package-lock-only --ignore-scripts --no-fund
-          npm audit --audit-level=high
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -146,9 +144,10 @@ jobs:
           DIGEST: ${{ steps.index.outputs.digest }}
         run: |
           bun install --frozen-lockfile --ignore-scripts
-          bun run build:cli
+          bun run build:npm
           mkdir assets
-          cp dist/fumibako-cli.js docs/sbom.cdx.json THIRD_PARTY_LICENSES images/image-amd64/web-assets.sha256 assets/
+          npm pack ./dist/npm --pack-destination assets
+          cp docs/sbom.cdx.json THIRD_PARTY_LICENSES images/image-amd64/web-assets.sha256 assets/
           (cd assets && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS .)
           {
             echo "## Container image (amd64, arm64)"
@@ -159,7 +158,7 @@ jobs:
             echo "docker pull ${IMAGE}@${DIGEST}"
             echo '```'
             echo
-            echo "- \`fumibako-cli.js\`: command line client for Bun 1.5+ or Node.js 22+"
+            echo "- \`fumibako-${TAG#v}.tgz\`: the npm package, server and command line client for Node.js 22.13+ or Bun 1.5+"
             echo "- \`web-assets.sha256\`: checksums of the web client, for \`fumibako verify-assets\`"
             echo "- \`sbom.cdx.json\`: components and licenses (CycloneDX)"
             echo
@@ -170,3 +169,26 @@ jobs:
           else
             gh release create "$TAG" assets/* --title "Fumibako $TAG" --notes-file notes.md --generate-notes
           fi
+
+  # Publishing is set up once on npmjs.com: this workflow and the environment "npm" as a trusted publisher.
+  npm:
+    name: Publish to npm
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: publish
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run build:npm
+      - run: npm publish ./dist/npm --provenance --access public

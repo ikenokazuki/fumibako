@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { toBase64Url } from "../../shared/bytes.ts";
-import { ApiError } from "../../shared/client/api.ts";
+import { Api, ApiError } from "../../shared/client/api.ts";
 import { downloadFile, openLink, parseLink, type LinkInfo } from "../../shared/client/receive.ts";
 import { CHUNK_SIZE, ciphertextLength } from "../../shared/stream.ts";
 import { sweep } from "../../src/packages/expiry.ts";
@@ -32,6 +32,23 @@ describe("sending and receiving with a link", () => {
     expect(p.manifest.message).toBe("ご確認ください\n📦");
     expect(p.manifest.files.map((x) => x.name)).toEqual(sent.map((x) => x.name));
     for (const [i, x] of sent.entries()) expect(Buffer.compare(await read(await downloadFile(api, p, i)), await read(x.stream()))).toBe(0);
+  });
+  test("a lost connection costs one part, and a missing part is an error", async () => {
+    const big = new Uint8Array(PART_SIZE + 5).map((_, i) => i & 255);
+    const s = await o.send({ files: [file("big", big)], links: [{}] });
+    const { p } = await open(s.links[0]!.url);
+    const client = f.client().api();
+    const asked: string[] = [];
+    const flaky = (fail: (n: number) => boolean) => new Api(ORIGIN, async (u, i) => {
+      asked.push(u.split("/").at(-1)!);
+      if (fail(asked.length)) throw new TypeError("connection lost");
+      return client.raw("GET", u.split("/api")[1]!, { headers: i.headers as Record<string, string> });
+    });
+    expect(Buffer.compare(await read(await downloadFile(flaky((n) => n === 2), p, 0, undefined, [0])), big)).toBe(0);
+    expect(asked).toEqual(["0", "1", "1"]);
+    expect(await code(downloadFile(flaky((n) => n > 4), p, 0, undefined, [0]).then(read))).toBe("NETWORK_ERROR");
+    rmSync(files(join(f.dir, "blobs")).find((x) => x.endsWith("/1"))!);
+    expect(await code(downloadFile(flaky(() => false), p, 0, undefined, []).then(read))).not.toBe("OK");
   });
   test("looking at a link does not count; opening does, and never past the limit", async () => {
     const s = await o.send({ links: [{ maxOpens: 2 }] });
@@ -82,7 +99,7 @@ describe("sending and receiving with a link", () => {
   test("the server stores no key, link secret, name or message", async () => {
     const s = await o.send({ files: [file("secret-name.txt", "secret-content")], message: "secret-message", links: [{ passphrase: "secret-passphrase" }] });
     await open(s.links[0]!.url, "secret-passphrase");
-    f.db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    f.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     const { linkKey } = parseLink(s.links[0]!.url);
     const all = Buffer.concat(files(f.dir).map((x) => readFileSync(x)));
     for (const needle of ["secret-name", "secret-content", "secret-message", "secret-passphrase", Buffer.from(linkKey), toBase64Url(linkKey), Buffer.from(linkKey).toString("hex"), Buffer.from(o.prf())]) expect(all.includes(needle)).toBe(false);
@@ -119,7 +136,21 @@ describe("uploads", () => {
     await sweep(f.db, f.deps.blobs, f.clock);
     expect(files(join(f.dir, "blobs"))).toEqual([]);
     await o.login("acme");
-    expect(await code(put(id, 0, 0, new Uint8Array(ciphertextLength(5))))).toBe("NOT_UPLOADING");
+    expect(await code(put(id, 0, 0, new Uint8Array(ciphertextLength(5))))).toBe("NOT_FOUND");
+    expect(f.db.query("SELECT count(*) n FROM packages").get()).toEqual({ n: 0 });
+  });
+  test("a part that arrives while the upload is being cleaned up leaves nothing in storage", async () => {
+    const id = (await create([ciphertextLength(5)])).body.id;
+    const store = f.deps.blobs;
+    const original = store.put.bind(store);
+    store.put = async (...a: Parameters<typeof original>) => {
+      await original(...a);
+      f.clock += DAY;
+      await sweep(f.db, store, f.clock);
+      await original(a[0], new Blob([new Uint8Array(ciphertextLength(5))]).stream() as never, a[2]);
+    };
+    expect(await code(put(id, 0, 0, new Uint8Array(ciphertextLength(5))))).not.toBe("OK");
+    expect(files(join(f.dir, "blobs"))).toEqual([]);
   });
   test("a failing part is retried, and a cancelled upload stops", async () => {
     const api = o.api();
@@ -140,6 +171,22 @@ describe("uploads", () => {
     const m = await f.join(o, "m@example.com");
     expect(await code(m.api().raw("PUT", `/packages/${id}/files/0/parts/0`, { body: new Uint8Array(ciphertextLength(5)) }))).toBe("NOT_FOUND");
   });
+});
+
+test("the sender hears of the first opening only, and records go after a year", async () => {
+  await f.enableMail(o);
+  const s = await o.send({ links: [{}], notify: true });
+  await open(s.links[0]!.url);
+  await open(s.links[0]!.url);
+  await f.deps.mailer.settled();
+  expect(f.mails.length).toBe(1);
+  const left = () => ["packages", "events", "mail_deliveries"].map((t) => (f.db.query(`SELECT count(*) n FROM ${t}`).get() as { n: number }).n);
+  f.clock += 8 * DAY;
+  await sweep(f.db, f.deps.blobs, f.clock);
+  expect(left()[0]).toBe(1);
+  f.clock += 366 * DAY;
+  await sweep(f.db, f.deps.blobs, f.clock);
+  expect(left()).toEqual([0, 0, 0]);
 });
 
 test("a member sees only their own packages; an owner sees all, without keys", async () => {

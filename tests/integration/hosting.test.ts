@@ -22,6 +22,21 @@ async function secondOrg(): Promise<Client> {
 const limits = { status: "active", maxStorageBytes: null, maxMonthlyTransferBytes: null, maxMonthlyMails: null, maxMembers: null };
 
 describe("operator", () => {
+  test("changes need a recent passkey check", async () => {
+    const b = await secondOrg();
+    f.clock += 6 * 60_000;
+    for (const [method, path, body] of [["PUT", `/orgs/${b.tenantId}`, limits], ["POST", "/invites", {}], ["POST", "/reports/x", { action: "close" }], ["POST", "/mail/enable", { enabled: false }]] as const) {
+      expect([path, (await o.call(method, `/api/operator${path}`, body)).body.error]).toEqual([path, "REAUTH_REQUIRED"]);
+    }
+  });
+  test("an organization that nobody approved starts with limits; an invited one does not", async () => {
+    const maxStorage = (slug: string) => (f.db.query("SELECT max_storage_bytes n FROM tenants WHERE slug = $slug").get({ slug }) as { n: number | null }).n;
+    await secondOrg();
+    expect(maxStorage("beta")).toBeNull();
+    f.deps.config.signup = "open";
+    const r = await f.client().register("/api/auth/signup/options", { orgName: "Gamma", slug: "gamma", email: "g@gamma.example", name: "G" });
+    expect([r.status, maxStorage("gamma")]).toEqual([200, 5 * 1024 ** 3]);
+  });
   test("sees use, not content, and only the operator may look", async () => {
     const b = await secondOrg();
     await b.send({ files: [file("secret-name", "x")], links: [{ label: "to-someone" }] });
@@ -46,7 +61,7 @@ describe("operator", () => {
     const l = parseLink(s.links[0]!.url);
     const api = f.client().api();
     const p = await openLink(api, l.grantId, l.linkKey, await api.json<LinkInfo>("GET", `/links/${l.grantId}`));
-    expect(await code(api.raw("GET", "/downloads/files/0", { headers: { authorization: `Bearer ${p.ticket}` } }))).not.toBe("OK");
+    expect(await code(api.raw("GET", "/downloads/files/0/parts/0", { headers: { authorization: `Bearer ${p.ticket}` } }))).not.toBe("OK");
   });
   test("a suspended organization can neither send, sign in nor deliver; the operator's own cannot be suspended", async () => {
     const b = await secondOrg();

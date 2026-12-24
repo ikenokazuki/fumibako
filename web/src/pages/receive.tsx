@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Navigate, useParams } from "react-router";
 import { ApiError } from "../../../shared/client/api.ts";
-import { enroll, receive, receiveOptions, requestCode, type ReceiveInfo } from "../../../shared/client/enroll.ts";
+import { enroll, receive, receiveOptions, requestCode, type PasskeyChoice, type ReceiveInfo } from "../../../shared/client/enroll.ts";
 import { parseLinkKey, type LinkInfo, type OpenedPackage } from "../../../shared/client/receive.ts";
 import { safeNames } from "../../../shared/filenames.ts";
-import { Alert, Field, Form, Loaded, Loading, Page, Progress, useAction, useData } from "../components.tsx";
+import { Alert, Confirm, Field, Form, Loaded, Loading, Page, Progress, useAction, useArrival, useData } from "../components.tsx";
 import { useT } from "../i18n/index.tsx";
 import { browserPasskeys } from "../lib/passkey.ts";
 import { removeOldCopies, saveBlob } from "../lib/save.ts";
@@ -23,13 +23,14 @@ function From({ info }: { info: { orgName: string; senderName?: string; audited:
 }
 
 /** The opened files. Nothing is shown inside the page: a received file is only ever saved. */
-export function Opened({ pkg, canReport = true }: { pkg: OpenedPackage; canReport?: boolean }) {
+export function Opened({ pkg, canReport = true, limited = false }: { pkg: OpenedPackage; canReport?: boolean; limited?: boolean }) {
   const { t, size } = useT();
   const [now, setNow] = useState<{ i: number; done: number } | null>(null);
   const [saved, setSaved] = useState<Set<number>>(new Set());
   const { busy, error, run } = useAction();
   const report = useAction();
   const [reported, setReported] = useState(false);
+  const arrival = useArrival<HTMLParagraphElement>();
   const names = safeNames(pkg.manifest.files.map((f) => f.name));
   useEffect(() => { void removeOldCopies(); }, []);
   const save = async (i: number) => {
@@ -43,14 +44,15 @@ export function Opened({ pkg, canReport = true }: { pkg: OpenedPackage; canRepor
   };
   return (
     <>
-      <p className="ok" role="status">{t("receive.opened")}</p>
+      <p className="ok" ref={arrival} tabIndex={-1}>{t("receive.opened")}</p>
+      {limited && <p>{t("receive.limited")}</p>}
       {pkg.manifest.message && <p className="message">{pkg.manifest.message}</p>}
       <ul className="files">{pkg.manifest.files.map((f, i) => (
         <li key={i}><span>{names[i]}</span><span className="muted">{size(f.size)}</span>
           <button type="button" disabled={busy} aria-label={t("save.name", { name: names[i]! })} onClick={() => run(() => save(i))}>{t(saved.has(i) ? "saveAgain" : "save")}</button></li>
       ))}</ul>
       {now && <Progress label={t("saving", { name: names[now.i]! })} done={now.done} total={pkg.manifest.files[now.i]!.size} />}
-      {names.length > 1 && <button type="button" className="secondary" disabled={busy} onClick={() => run(async () => { for (const i of names.keys()) await save(i); })}>{t("saveAll")}</button>}
+      {names.length > 1 && <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={() => run(async () => { for (const i of names.keys()) await save(i); })}>{t("saveAll")}</button></div>}
       <Alert error={error} />
       <p className="hint">{t("receive.caution")}</p>
       {canReport && (reported ? <p role="status">{t("report.done")}</p> : (
@@ -94,7 +96,7 @@ export function OpenLink() {
   const { busy, error, run } = useAction();
   return (
     <Page title={t("receive.title")} narrow>
-      {broken ? <Alert error={key} /> : pkg ? <Opened pkg={pkg} /> : (
+      {broken ? <Alert error={key} /> : pkg ? <Opened pkg={pkg} limited={info.data?.limited ?? false} /> : (
         <Loaded from={info}>{(i) => (
           <>
             <From info={i} />
@@ -118,11 +120,29 @@ export function Enroll() {
   const info = useData<LinkInfo>(broken ? null : `/links/${id}`);
   const [email, setEmail] = useState<string | null>(null);
   const [code, setCode] = useState("");
+  const [registered, setRegistered] = useState(false);
   const [pkg, setPkg] = useState<OpenedPackage | null>(null);
   const { busy, error, run } = useAction();
   if (broken) return <Page title={t("receive.title")} narrow><Alert error={key} /></Page>;
-  const finish = (i: LinkInfo, existing: boolean) => run(async () => setPkg(await enroll(api, browserPasskeys, { grantId: id, linkKey: key, info: i, code: code.trim(), existing })));
-  const send = (i: LinkInfo) => run(async () => setEmail((await requestCode(api, id, key, i)).email));
+  const finish = (i: LinkInfo, passkey: PasskeyChoice) => run(async () => {
+    try {
+      setPkg(await enroll(api, browserPasskeys, { grantId: id, linkKey: key, info: i, code: code.trim(), passkey }));
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === "ALREADY_REGISTERED")) throw e;
+      // With "existing", the passkey they chose is not the one this address was registered with.
+      setRegistered(true);
+      if (passkey === "existing") throw e;
+    }
+  });
+  const send = (i: LinkInfo) => run(async () => {
+    try {
+      setEmail((await requestCode(api, id, key, i)).email);
+    } catch (e) {
+      // Phones reload a page while the mail app is open; the code that was sent still works.
+      if (!(e instanceof ApiError && e.code === "CODE_TOO_SOON")) throw e;
+      setEmail("");
+    }
+  });
   return (
     <Page title={t("receive.title")} narrow>
       {pkg ? <><p>{t("enroll.done")}</p><Opened pkg={pkg} /></> : (
@@ -136,15 +156,16 @@ export function Enroll() {
                 <button type="button" disabled={busy} onClick={() => send(i)}>{t("enroll.sendCode")}</button>
               </>
             ) : (
-              <Form onSubmit={() => finish(i, false)}>
-                <p role="status">{t("enroll.codeSent", { email })}</p>
+              <Form onSubmit={() => finish(i, registered ? "existing" : "new")}>
+                <p role="status">{email ? t("enroll.codeSent", { email }) : t("enroll.codeEarlier")}</p>
                 <Field label={t("enroll.code")} value={code} onChange={(e) => setCode(e.target.value)} required pattern="\s*\d{6}\s*" inputMode="numeric" autoComplete="one-time-code" />
-                <p className="hint">{t("passkey.note")}</p>
+                {registered ? <p role="alert">{t("enroll.registered")}</p> : <p className="hint">{t("passkey.note")}</p>}
                 <Alert error={error} />
                 <div className="actions">
-                  <button disabled={busy}>{t("enroll.create")}</button>
-                  <button type="button" className="secondary" disabled={busy || !/^\s*\d{6}\s*$/.test(code)} onClick={() => finish(i, true)}>{t("enroll.existing")}</button>
+                  <button disabled={busy}>{t(registered ? "receive.open" : "enroll.create")}</button>
+                  {!registered && <button type="button" className="secondary" disabled={busy || !/^\s*\d{6}\s*$/.test(code)} onClick={() => finish(i, "existing")}>{t("enroll.existing")}</button>}
                 </div>
+                {registered && <Confirm trigger={t("enroll.replace")} title={t("enroll.replace")} action={t("enroll.create")} onConfirm={() => finish(i, "replace")}><p>{t("enroll.replace.body")}</p></Confirm>}
                 <button type="button" className="link" disabled={busy} onClick={() => send(i)}>{t("enroll.resend")}</button>
               </Form>
             )}

@@ -98,14 +98,14 @@ export function Form({ onSubmit, children }: { onSubmit: (data: (name: string) =
 }
 
 /** Copies text and says so in a live region next to the button. */
-export function Copy({ text, label }: { text: string; label?: string }) {
+export function Copy({ text, label, primary }: { text: string; label?: string; primary?: boolean }) {
   const { t } = useT();
   const [state, set] = useState<"" | "copied" | "copyFailed">("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   return (
     <span className="copy">
-      <button type="button" className="secondary" onClick={async () => {
+      <button type="button" className={primary ? undefined : "secondary"} onClick={async () => {
         clearTimeout(timer.current);
         set("");
         const next = await navigator.clipboard.writeText(text).then(() => "copied" as const, () => "copyFailed" as const);
@@ -164,7 +164,15 @@ export function Confirm({ trigger, title, children, action, onConfirm, danger = 
 export function useTitle(title: string): void {
   useEffect(() => { document.title = `${title} | Fumibako`; }, [title]);
 }
-export function Page({ title, children, narrow }: { title: string; children: ReactNode; narrow?: boolean }) {
+/** `arrived`: the page replaced another one without a change of address, so focus moves to its heading. */
+export function Page({ title, children, narrow, arrived }: { title: string; children: ReactNode; narrow?: boolean; arrived?: boolean }) {
   useTitle(title);
-  return <div className={narrow ? "page narrow" : "page"}><h1>{title}</h1>{children}</div>;
+  const heading = useArrival<HTMLHeadingElement>(arrived);
+  return <div className={narrow ? "page narrow" : "page"}><h1 ref={heading} tabIndex={-1}>{title}</h1>{children}</div>;
+}
+/** Focuses the element when it appears; screen readers then read it. */
+export function useArrival<T extends HTMLElement>(active = true) {
+  const ref = useRef<T>(null);
+  useEffect(() => { if (active) ref.current?.focus(); }, [active]);
+  return ref;
 }

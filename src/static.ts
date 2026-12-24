@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
+import { gzipSync } from "node:zlib";
 import type { MiddlewareHandler } from "hono";
 
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" };
@@ -12,7 +13,7 @@ export function serveWeb(dir: string): MiddlewareHandler {
     if (!e.isFile() || !type) continue;
     const path = join(e.parentPath, e.name);
     const plain = new Uint8Array(readFileSync(path));
-    files.set(path.slice(dir.length), { type, plain, gzip: Bun.gzipSync(plain, { level: 9 }) });
+    files.set(path.slice(dir.length), { type, plain, gzip: new Uint8Array(gzipSync(plain, { level: 9 })) });
   }
   if (!files.has("/index.html")) throw new Error(`No web client in ${dir}`);
   return async (c, next) => {

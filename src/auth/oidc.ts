@@ -14,6 +14,18 @@ const SKEW = 60;
 
 export const pkceChallenge = (verifier: string): string => createHash("sha256").update(verifier).digest("base64url");
 
+/** Counts while reading: a small compressed answer can unpack to gigabytes. */
+async function readLimited(res: Response, max: number): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of res.body ?? []) {
+    size += chunk.length;
+    if (size > max) throw new Error("TOO_LARGE");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 export class OidcClient {
   constructor(private readonly config: Config, private readonly lookup: Lookup, private readonly fetcher: OidcFetch) {}
 
@@ -27,10 +39,8 @@ export class OidcClient {
     }
     const res = await this.fetcher(url, { ...init, redirect: "error", signal: AbortSignal.timeout(10_000) }).catch(() => null);
     if (!res?.ok) throw new AppError(502, "SSO_PROVIDER_FAILED");
-    const text = await res.text();
-    if (text.length > 512 * 1024) throw new AppError(502, "SSO_PROVIDER_FAILED");
     try {
-      return JSON.parse(text) as T;
+      return JSON.parse(await readLimited(res, 512 * 1024)) as T;
     } catch {
       throw new AppError(502, "SSO_PROVIDER_FAILED");
     }

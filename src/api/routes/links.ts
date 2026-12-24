@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { AppError, notFound } from "../../errors.ts";
 import { hashToken, sameHash } from "../../ids.ts";
 import { authenticationOptions, takeChallenge, verifyAuthentication, type StoredPasskey } from "../../auth/webauthn.ts";
-import { assertDeliverable, countUsage, fileStream, getPackage, openGrant, type GrantRow, type PackageRow } from "../../packages/store.ts";
+import { assertDeliverable, countUsage, readPart, getPackage, openGrant, type GrantRow, type PackageRow } from "../../packages/store.ts";
 import { Scope } from "../../tenants/scope.ts";
 import { tenantById, type Tenant } from "../../tenants/store.ts";
 import { body, bytes, clientIp, obj, RateLimiter, str, type Deps, type Env } from "../context.ts";
@@ -42,6 +42,8 @@ export const newProofLimiter = () => new RateLimiter(FAILURES.max, FAILURES.wind
 export function linkRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
   const { now } = deps;
   const app = new Hono<Env>();
+  // Each opening adds to the records.
+  const openings = new RateLimiter(1000, 3600_000);
 
   /** Changes nothing: mail scanners open links before people do. */
   app.get("/links/:id", (c) => {
@@ -51,7 +53,7 @@ export function linkRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
     if (grant.max_opens !== null && grant.opens >= grant.max_opens) throw new AppError(410, "LINK_USED_UP");
     const sender = s.get<{ name: string }>("SELECT name FROM members WHERE id = $id AND tenant_id = $t", { id: p.member_id })!;
     return c.json({
-      kind: grant.kind, tenantId: tenant.id, packageId: p.id, orgName: tenant.name, senderName: sender.name, audited: p.audited === 1, expiresAt: p.expires_at, size: p.size, salt: b64(grant.salt), enrolled: grant.state === "used",
+      kind: grant.kind, tenantId: tenant.id, packageId: p.id, orgName: tenant.name, senderName: sender.name, audited: p.audited === 1, expiresAt: p.expires_at, size: p.size, salt: b64(grant.salt), enrolled: grant.state === "used", limited: grant.max_opens !== null,
     });
   });
 
@@ -60,13 +62,14 @@ export function linkRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
     const { s, grant } = findGrant(deps, c.req.param("id"), ["link"]);
     assertDeliverable(getPackage(s, grant.package_id), now());
     linkProof(proofs, grant, authToken, now());
+    openings.hit(grant.id, now());
     const o = openGrant(s, grant, grant.label ?? "link", now());
-    notifyOpened(deps, s, o.package, grant.label ?? "link");
+    if (o.first) notifyOpened(deps, s, o.package, grant.label ?? "link");
     return c.json({ packageId: o.package.id, manifest: b64(o.package.manifest), wrapped: b64(grant.wrapped), ticket: o.ticket });
   });
 
   /** The ticket travels in a header, not in the URL, so it stays out of access logs. */
-  app.get("/downloads/files/:idx", (c) => {
+  app.get("/downloads/files/:idx/parts/:part", async (c) => {
     const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(c.req.header("authorization") ?? "")?.[1];
     const row = token && (deps.db.query("SELECT tenant_id, package_id, expires_at FROM tickets WHERE token_hash = $hash").get({ hash: hashToken(token) }) as { tenant_id: string; package_id: string; expires_at: number } | null);
     if (!row) throw new AppError(410, "TICKET_EXPIRED");
@@ -74,7 +77,7 @@ export function linkRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
     if (tenantById(deps.db, row.tenant_id)!.status !== "active") throw new AppError(403, "ORG_SUSPENDED");
     assertDeliverable(getPackage(s, row.package_id), now());
     if (row.expires_at <= now()) throw new AppError(410, "TICKET_EXPIRED");
-    const f = fileStream(s, deps.blobs, row.package_id, Number(c.req.param("idx")));
+    const f = await readPart(s, deps.blobs, row.package_id, Number(c.req.param("idx")), Number(c.req.param("part")));
     countUsage(s, "transfer_bytes", f.size, now());
     return new Response(f.stream, { headers: { "content-type": "application/octet-stream", "content-length": String(f.size) } });
   });
@@ -96,16 +99,19 @@ export function linkRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
     const b = await body(c, { challengeId: str(64), response: obj<AuthenticationResponseJSON> });
     const ch = takeChallenge<{ packageId: string }>(deps.db, b.challengeId, "receive", now());
     const s = new Scope(deps.db, ch.tenantId);
-    const row = s.get<StoredPasskey & { recipient_id: string; email: string }>(
-      "SELECT p.*, r.email FROM passkeys p JOIN recipients r ON r.id = p.recipient_id WHERE p.tenant_id = $t AND p.credential_id = $cid", { cid: String(b.response.id) });
+    // One passkey may serve several addresses of the same person; each has a row with the same key.
+    const cid = String(b.response.id);
+    const row = s.get<StoredPasskey>("SELECT * FROM passkeys WHERE tenant_id = $t AND recipient_id IS NOT NULL AND credential_id = $cid ORDER BY counter DESC LIMIT 1", { cid });
     if (!row) throw new AppError(401, "PASSKEY_UNKNOWN");
     const counter = await verifyAuthentication(deps.config, ch.challenge, b.response, row);
-    s.run("UPDATE passkeys SET counter = $counter WHERE tenant_id = $t AND recipient_id = $id", { counter, id: row.recipient_id });
-    const grant = s.get<GrantRow>("SELECT * FROM grants WHERE tenant_id = $t AND package_id = $packageId AND recipient_id = $id AND kind = 'recipient' ORDER BY state, created_at DESC LIMIT 1", { packageId: ch.data.packageId, id: row.recipient_id });
+    s.run("UPDATE passkeys SET counter = $counter WHERE tenant_id = $t AND recipient_id IS NOT NULL AND credential_id = $cid", { counter, cid });
+    const grant = s.get<GrantRow>(
+      `SELECT * FROM grants WHERE tenant_id = $t AND package_id = $packageId AND kind = 'recipient'
+         AND recipient_id IN (SELECT recipient_id FROM passkeys WHERE tenant_id = $t AND credential_id = $cid) ORDER BY state, created_at DESC LIMIT 1`, { packageId: ch.data.packageId, cid });
     if (!grant) throw new AppError(403, "NOT_FOR_YOU");
     if (grant.state === "used") throw new AppError(410, "KEY_REPLACED");
-    const o = openGrant(s, grant, row.email, now());
-    notifyOpened(deps, s, o.package, row.email);
+    const o = openGrant(s, grant, grant.email!, now());
+    if (o.first) notifyOpened(deps, s, o.package, grant.email!);
     return c.json({ packageId: o.package.id, manifest: b64(o.package.manifest), wrapped: b64(grant.wrapped), ticket: o.ticket });
   });
   return app;

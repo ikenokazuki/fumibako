@@ -12,11 +12,12 @@
     "test": "NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost bun test --parallel=4 --timeout 30000 tests/",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
     "typecheck": "tsc --noEmit",
-    "build:cli": "bun build cli/main.ts --target=node --minify-syntax --outfile=dist/fumibako-cli.js",
+    "build:npm": "bun run build:web && bun run scripts/build-npm.ts",
     "sbom": "bun run scripts/generate-sbom.ts",
     "check:licenses": "bun run scripts/check-licenses.ts"
   },
   "dependencies": {
+    "@hono/node-server": "2.1.13",
     "@noble/ciphers": "^2.5.0",
     "@noble/hashes": "^2.5.1",
     "@noble/post-quantum": "^0.8.1",

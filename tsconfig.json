@@ -18,5 +18,5 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "web/**/*.ts", "web/**/*.tsx", "cli/**/*.ts", "shared/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "e2e/**/*.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "web/**/*.ts", "web/**/*.tsx", "cli/**/*.ts", "npm/**/*.ts", "shared/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "e2e/**/*.ts"]
 }

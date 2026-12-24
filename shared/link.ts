@@ -40,3 +40,8 @@ export function deriveEnrollKey(linkKey: Uint8Array, packageId: Uint8Array): Uin
 const aad = (packageId: Uint8Array) => concat(label("link-box"), packageId);
 export const sealWithLink = (wrapKey: Uint8Array, secret: Uint8Array, packageId: Uint8Array) => seal(wrapKey, secret, aad(packageId));
 export const openWithLink = (wrapKey: Uint8Array, box: Uint8Array, packageId: Uint8Array) => open(wrapKey, box, aad(packageId));
+
+/** A first-time link's key, kept for the sender: to show the link again and to check who registered with it. */
+const sentAad = (packageId: Uint8Array, email: string) => concat(label("sent-enroll-box"), packageId, utf8(email.toLowerCase()));
+export const sealEnrollKey = (boxKey: Uint8Array, linkKey: Uint8Array, packageId: Uint8Array, email: string) => seal(boxKey, linkKey, sentAad(packageId, email));
+export const openEnrollKey = (boxKey: Uint8Array, box: Uint8Array, packageId: Uint8Array, email: string) => open(boxKey, box, sentAad(packageId, email));

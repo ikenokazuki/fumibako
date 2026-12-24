@@ -6,7 +6,7 @@ import { DAY, MAX_DAYS, MAX_FILES, MAX_RECIPIENTS, PART_SIZE } from "../../limit
 import { createPackage, finalizePackage, getPackage, insertGrant, putPart, revokePackage, type GrantRow, type NewGrant } from "../../packages/store.ts";
 import { Scope } from "../../tenants/scope.ts";
 import type { Tenant } from "../../tenants/store.ts";
-import { body, bool, bytes, email, int, list, obj, optional, requireMember, str, type Deps, type Env } from "../context.ts";
+import { body, bool, bytes, email, int, largeBody, list, obj, optional, requireMember, str, type Deps, type Env } from "../context.ts";
 
 export const b64 = (b: Uint8Array | null) => (b === null ? null : Buffer.from(b).toString("base64url"));
 const WRAPPED = bytes(1 + 1120 + 24 + 32 + 16);
@@ -21,7 +21,7 @@ const shape = <T>(fields: Checked<T>) => (v: unknown): T => {
   return out;
 };
 const linkShape = shape({ label: optional(str(80)), authHash: HASH, salt: optional(bytes(16)), wrapped: LINK_BOX, senderWrapped: WRAPPED, maxOpens: optional(int(1, 1000)) });
-const enrollShape = shape({ email, authHash: HASH, wrapped: LINK_BOX, senderWrapped: WRAPPED });
+const enrollShape = shape({ email, authHash: HASH, wrapped: LINK_BOX, senderWrapped: LINK_BOX });
 const recipientShape = shape({ recipientId: str(64), wrapped: WRAPPED });
 const auditShape = shape({ keyId: str(64), wrapped: WRAPPED });
 const deliveryFields = { links: list(linkShape, 20), enrolls: list(enrollShape, MAX_RECIPIENTS), recipients: list(recipientShape, MAX_RECIPIENTS) };
@@ -59,7 +59,7 @@ function requireSender(deps: Deps): MiddlewareHandler<Env> {
     deps.db.query("UPDATE api_tokens SET last_used_at = $now WHERE id = $id").run({ now: deps.now(), id: row.id });
     c.set("session", { tokenHash: "", verifiedAt: 0, member, tenant });
     c.set("scope", new Scope(deps.db, tenant.id));
-    return next();
+    return largeBody(c, next);
   };
 }
 

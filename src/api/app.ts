@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { AppError } from "../errors.ts";
 import { serveWeb } from "../static.ts";
-import type { Deps, Env } from "./context.ts";
+import { smallBody, type Deps, type Env } from "./context.ts";
 import { auditRoutes } from "./routes/audit.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { linkRoutes, newProofLimiter } from "./routes/links.ts";
@@ -39,6 +39,8 @@ export function createApp(deps: Deps): Hono<Env> {
     }
     await next();
   });
+  // These two check who is asking before they read anything, and need more.
+  app.use("/api/*", (c, next) => (/^\/api\/(packages|recipients)\//.test(c.req.path) ? next() : smallBody(c, next)));
   app.get("/api/health", (c) => {
     deps.db.query("SELECT 1").get();
     return c.json({ ok: true });

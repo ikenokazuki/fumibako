@@ -1,11 +1,13 @@
-import type { Database } from "bun:sqlite";
 import type { Context, MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
 import { findSession, isRecent, SESSION_MAX, type Session } from "../auth/sessions.ts";
 import type { OidcFetch } from "../auth/oidc.ts";
 import type { BlobStore } from "../blobs/store.ts";
 import type { Config } from "../config.ts";
+import type { Database } from "../db/sqlite.ts";
 import { AppError } from "../errors.ts";
+import { MAX_BODY } from "../limits.ts";
 import type { Mailer } from "../mail/mailer.ts";
 import type { Lookup } from "../net/public-address.ts";
 import { Scope } from "../tenants/scope.ts";
@@ -32,6 +34,12 @@ export function setSessionCookie(c: Context, config: Config, token: string | nul
   });
 }
 
+const tooLarge = (): never => { throw new AppError(413, "BODY_TOO_LARGE"); };
+/** Routes that need no sign-in read small bodies only; otherwise a few open connections could fill the memory. */
+export const smallBody = bodyLimit({ maxSize: 64 * 1024, onError: tooLarge });
+/** For parts, manifests and pinned keys, after it is known who is asking. */
+export const largeBody = bodyLimit({ maxSize: MAX_BODY, onError: tooLarge });
+
 /** `owner`: owners only. `recent`: the passkey was used within 5 minutes, for changes that outlive a stolen session. */
 export function requireMember(deps: Deps, need: { owner?: boolean; recent?: boolean; operator?: boolean } = {}): MiddlewareHandler<Env> {
   return async (c, next) => {
@@ -44,7 +52,7 @@ export function requireMember(deps: Deps, need: { owner?: boolean; recent?: bool
     if (need.recent && !isRecent(session, deps.now())) throw new AppError(403, "REAUTH_REQUIRED");
     c.set("session", session);
     c.set("scope", new Scope(deps.db, session.tenant.id));
-    await next();
+    return largeBody(c, next);
   };
 }
 

@@ -6,6 +6,7 @@ Description=Fumibako file delivery
 After=network-online.target
 
 [Container]
+ContainerName=fumibako
 Image=ghcr.io/ikenokazuki/fumibako:0.1.0
 PublishPort=127.0.0.1:3000:3000
 Environment=ORIGIN=https://files.example.com
@@ -17,7 +18,7 @@ ReadOnly=true
 DropCapability=ALL
 NoNewPrivileges=true
 PidsLimit=128
-HealthCmd=/app/fumibako health
+HealthCmd=["/app/fumibako","health"]
 PodmanArgs=--memory=512m
 
 [Service]

@@ -10,6 +10,7 @@ import { Scope } from "../../tenants/scope.ts";
 import { anyTenant, checkSlug, insertTenant, tenantById, tenantBySlug } from "../../tenants/store.ts";
 import { body, bytes, clientIp, email, obj, optional, RateLimiter, requireMember, setSessionCookie, str, type Deps, type Env } from "../context.ts";
 import { afterAuditKeyRevoked } from "./audit.ts";
+import { assertOtherOwner } from "./members.ts";
 import { ssoDomains, ssoLogin } from "./sso.ts";
 
 interface RegisterData {
@@ -78,6 +79,7 @@ export function authRoutes(deps: Deps): Hono<Env> {
     const b = await body(c, { token: str(100), name: str(80) });
     const inv = findInvite(b.token);
     if (!inv) throw new AppError(403, "INVITE_INVALID");
+    if (tenantById(db, inv.tenant_id)!.sso_required && ssoLogin(deps, c, inv.tenant_id)?.email !== inv.email) throw new AppError(403, "SSO_REQUIRED");
     const data: RegisterData = { memberId: newId(), email: inv.email, name: b.name, newOrg: null, inviteId: inv.id, sso: null };
     return c.json(await registrationOptions(db, config, now(), { tenantId: inv.tenant_id, flow: "register", data, userName: inv.email, orgName: inv.org_name }));
   });
@@ -106,8 +108,8 @@ export function authRoutes(deps: Deps): Hono<Env> {
       let role: "owner" | "member" = "owner";
       if (d.newOrg) {
         if (d.newOrg.operator && anyTenant(db)) throw new AppError(403, "SETUP_TOKEN_INVALID");
-        if (d.newOrg.inviteHash && db.query("UPDATE org_invites SET used_at = $at, tenant_id = $id WHERE token_hash = $hash AND used_at IS NULL").run({ at, id: ch.tenantId, hash: d.newOrg.inviteHash }).changes !== 1) throw new AppError(403, "INVITE_INVALID");
-        insertTenant(db, { id: ch.tenantId, slug: d.newOrg.slug, name: d.newOrg.name }, at);
+        if (d.newOrg.inviteHash && db.query("UPDATE org_invites SET used_at = $at, tenant_id = $id WHERE token_hash = $hash AND used_at IS NULL").run({ at, id: ch.tenantId, hash: d.newOrg.inviteHash }) !== 1) throw new AppError(403, "INVITE_INVALID");
+        insertTenant(db, { id: ch.tenantId, slug: d.newOrg.slug, name: d.newOrg.name }, !d.newOrg.operator && !d.newOrg.inviteHash, at);
         recordEvent(s, { kind: "org_created", actor: d.email }, at);
       } else if (d.sso) {
         role = "member";
@@ -119,8 +121,13 @@ export function authRoutes(deps: Deps): Hono<Env> {
         role = inv.role;
       }
       // Inviting an existing address again replaces a lost passkey: same person, new key, old sessions and pins gone.
-      const old = s.get<{ id: string }>("SELECT id FROM members WHERE tenant_id = $t AND email = $email", { email: d.email });
+      const old = s.get<{ id: string; role: string; status: string }>("SELECT id, role, status FROM members WHERE tenant_id = $t AND email = $email", { email: d.email });
       const id = old?.id ?? d.memberId;
+      if (old?.status !== "active") {
+        const max = tenantById(db, ch.tenantId)?.max_members;
+        const used = s.get<{ n: number }>("SELECT count(*) n FROM members WHERE tenant_id = $t AND status = 'active'")!.n;
+        if (max != null && used >= max) throw new AppError(403, "MEMBER_LIMIT");
+      } else if (old.role === "owner" && role !== "owner") assertOtherOwner(s, id);
       if (old) {
         s.run("UPDATE members SET name = $name, role = $role, status = 'active', public_key = $key, pins = NULL, pins_version = pins_version + 1 WHERE id = $id AND tenant_id = $t", { name: d.name, role, key: b.publicKey, id });
         s.run("DELETE FROM passkeys WHERE member_id = $id AND tenant_id = $t", { id });
@@ -129,9 +136,6 @@ export function authRoutes(deps: Deps): Hono<Env> {
         endMemberSessions(db, id);
         afterAuditKeyRevoked(deps, s.tenantId);
       } else {
-        const max = tenantById(db, ch.tenantId)?.max_members;
-        const used = s.get<{ n: number }>("SELECT count(*) n FROM members WHERE tenant_id = $t AND status = 'active'")!.n;
-        if (max != null && used >= max) throw new AppError(403, "MEMBER_LIMIT");
         s.run("INSERT INTO members (id, tenant_id, email, name, role, is_operator, public_key, created_at) VALUES ($id, $t, $email, $name, $role, $op, $key, $at)", {
           id, email: d.email, name: d.name, role, op: d.newOrg?.operator ? 1 : 0, key: b.publicKey, at,
         });

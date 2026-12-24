@@ -9,12 +9,13 @@ on:
     # Weekly look for new vulnerabilities, Monday 00:00 UTC
     - cron: "0 0 * * 1"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -32,17 +33,12 @@ jobs:
           node-version: "22"
       - name: Set up Takumi Guard (blocks malicious packages)
         uses: flatt-security/setup-takumi-guard-npm@v1
-      - name: npm audit
-        run: |
-          DIR="$(mktemp -d)"
-          cp package.json "$DIR/"
-          cd "$DIR"
-          npm install --package-lock-only --ignore-scripts --no-fund
-          npm audit --audit-level=high
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile --ignore-scripts
+      # The locked versions, which are the ones that ship.
+      - run: bun audit --audit-level=high
       - run: bun run check:licenses
       - name: The list of components is up to date
         run: bun run sbom && git diff --exit-code docs/sbom.cdx.json THIRD_PARTY_LICENSES
@@ -59,9 +55,13 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run typecheck
-      - run: bun run build:web
-      - run: bun run build:cli
+      - run: bun run build:npm
       - run: bun run test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: The npm package works with Node.js
+        run: bun run scripts/verify-npm.ts
 
   container-e2e:
     name: Container and browser walkthrough (${{ matrix.arch }})

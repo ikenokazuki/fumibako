@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { Database } from "./db/sqlite.ts";
 import { hashToken, newId, newToken } from "./ids.ts";
 import { DAY } from "./limits.ts";
 import { Scope } from "./tenants/scope.ts";

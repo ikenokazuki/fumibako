@@ -1,11 +1,11 @@
 import { fromBase64Url, randomBytes, toBase64Url } from "../bytes.ts";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { deriveFileKey } from "../kdf.ts";
-import { deriveLink, newLinkKey, sealWithLink } from "../link.ts";
+import { deriveLink, newLinkKey, sealEnrollKey, sealWithLink } from "../link.ts";
 import { sealManifest } from "../manifest.ts";
 import { ciphertextLength, encryptStream } from "../stream.ts";
 import { wrapFor } from "../wrap.ts";
-import { Api, ApiError } from "./api.ts";
+import { Api, ApiError, retrying, RETRY_DELAYS } from "./api.ts";
 
 export interface SourceFile {
   name: string;
@@ -28,6 +28,8 @@ export interface Targets {
   links: LinkRequest[];
   /** Addresses that have no trusted key yet: each gets a link that carries the key. */
   enrolls: string[];
+  /** From the sender's passkey (`deriveEnrollBoxKey`). Needed when `enrolls` is not empty. */
+  enrollBoxKey?: Uint8Array | undefined;
   /** Recipients whose key this sender has checked. */
   recipients: { id: string; publicKey: Uint8Array }[];
 }
@@ -46,8 +48,6 @@ export interface SendRequest extends Targets {
   signal?: AbortSignal;
 }
 
-const RETRY_DELAYS = [1000, 3000, 9000];
-
 /** Wraps the package key for every target. Shared by sending and by adding targets later. */
 export function prepareTargets(origin: string, packageId: string, packageKey: Uint8Array, senderPublicKey: Uint8Array, t: Targets) {
   const id = fromBase64Url(packageId);
@@ -60,17 +60,18 @@ export function prepareTargets(origin: string, packageId: string, packageKey: Ui
       fields: {
         authHash: toBase64Url(sha256(keys.authToken)),
         wrapped: toBase64Url(sealWithLink(keys.wrapKey, packageKey, id)),
-        senderWrapped: toBase64Url(wrapFor(senderPublicKey, linkKey, { purpose: "sender", packageId: id })),
       },
       salt: salt && toBase64Url(salt),
     };
   };
   const links = t.links.map((r) => ({ r, ...link(r.passphrase) }));
   const enrolls = t.enrolls.map((email) => ({ email, ...link() }));
+  const { enrollBoxKey } = t;
+  if (enrolls.length && !enrollBoxKey) throw new Error("ENROLL_BOX_KEY_MISSING");
   return {
     body: {
-      links: links.map((l) => ({ ...l.fields, salt: l.salt, label: l.r.label || null, maxOpens: l.r.maxOpens ?? null })),
-      enrolls: enrolls.map((e) => ({ ...e.fields, email: e.email })),
+      links: links.map((l) => ({ ...l.fields, senderWrapped: toBase64Url(wrapFor(senderPublicKey, l.linkKey, { purpose: "sender", packageId: id })), salt: l.salt, label: l.r.label || null, maxOpens: l.r.maxOpens ?? null })),
+      enrolls: enrolls.map((e) => ({ ...e.fields, senderWrapped: toBase64Url(sealEnrollKey(enrollBoxKey!, e.linkKey, id, e.email)), email: e.email })),
       recipients: t.recipients.map((r) => ({ recipientId: r.id, wrapped: toBase64Url(wrapFor(r.publicKey, packageKey, { purpose: "recipient", packageId: id })) })),
     },
     /** Builds the URLs once the server has assigned the ids. */
@@ -79,21 +80,6 @@ export function prepareTargets(origin: string, packageId: string, packageKey: Ui
       enrolls: enrolls.map((e, i) => ({ url: `${origin}/e/${ids.enrolls[i]}#${toBase64Url(e.linkKey)}`, email: e.email })),
     }),
   };
-}
-
-async function putPart(api: Api, path: string, data: Uint8Array<ArrayBuffer>, signal: AbortSignal | undefined, delays: number[]): Promise<void> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await api.raw("PUT", path, { body: data, headers: { "content-type": "application/octet-stream" }, signal });
-      return;
-    } catch (e) {
-      const temporary = e instanceof ApiError && (e.status === 0 || e.status >= 500);
-      const delay = delays[attempt];
-      if (!temporary || delay === undefined) throw e;
-      await new Promise((r) => setTimeout(r, delay));
-      signal?.throwIfAborted();
-    }
-  }
 }
 
 export async function sendPackage(api: Api, ctx: SendContext, r: SendRequest, retryDelays = RETRY_DELAYS): Promise<SentTargets & { packageId: string }> {
@@ -108,7 +94,8 @@ export async function sendPackage(api: Api, ctx: SendContext, r: SendRequest, re
     let used = 0;
     let part = 0;
     const flush = async () => {
-      await putPart(api, `/packages/${id}/files/${idx}/parts/${part++}`, buffer.slice(0, used), r.signal, retryDelays);
+      const path = `/packages/${id}/files/${idx}/parts/${part++}`;
+      await retrying(() => api.raw("PUT", path, { body: buffer.slice(0, used), headers: { "content-type": "application/octet-stream" }, signal: r.signal }), r.signal, retryDelays);
       sent += used;
       used = 0;
       r.onProgress?.(sent, total);

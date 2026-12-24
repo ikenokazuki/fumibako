@@ -1,9 +1,8 @@
-import { useCallback, useId, useRef, useState } from "react";
-import { confirmationNumber } from "../../../shared/identity.ts";
+import { useCallback, useId, useRef, useState, type ReactNode } from "react";
+import { confirmationNumber, deriveEnrollBoxKey } from "../../../shared/identity.ts";
 import { fromBase64Url } from "../../../shared/bytes.ts";
 import type { SendContext, SentTargets, Targets } from "../../../shared/client/send.ts";
-import { acceptAuditKeys, judgeRecipients, unknownAuditKeys, type LookupReply } from "../../../shared/client/trust.ts";
-import { deriveIdentity } from "../../../shared/identity.ts";
+import { acceptAuditKeys, forgetRecipients, judgeRecipients, unknownAuditKeys, type LookupReply } from "../../../shared/client/trust.ts";
 import { Alert, Check, Copy, CopyBox, Field } from "../components.tsx";
 import { useT } from "../i18n/index.tsx";
 import { withPins } from "../lib/pins.ts";
@@ -36,35 +35,52 @@ export function useQuestion() {
   return { ask, dialog };
 }
 
-export interface Wanted { mode: "link" | "people"; emails: string; label: string; passphrase: string; maxOpens: string; renew: boolean }
-export const nothingWanted: Wanted = { mode: "link", emails: "", label: "", passphrase: "", maxOpens: "", renew: false };
+export interface Wanted { mode: "link" | "people"; emails: string; label: string; protect: boolean; passphrase: string; maxOpens: string; renew: boolean }
+export const nothingWanted: Wanted = { mode: "link", emails: "", label: "", protect: false, passphrase: "", maxOpens: "", renew: false };
 
-export function TargetFields({ value: v, onChange, mailEnabled }: { value: Wanted; onChange: (v: Wanted) => void; mailEnabled: boolean }) {
+const OPENS = [1, 2, 3, 5, 10, 20, 50, 100];
+
+/** Who gets it and under which limits. `expires` sits beside the limit on openings; `children` are further settings. */
+export function TargetFields({ value: v, onChange, mailEnabled, expires, children }: { value: Wanted; onChange: (v: Wanted) => void; mailEnabled: boolean; expires?: ReactNode; children?: ReactNode }) {
   const { t } = useT();
   const set = (x: Partial<Wanted>) => onChange({ ...v, ...x });
   const name = useId();
+  const link = v.mode === "link";
   return (
     <>
-      <fieldset>
+      <fieldset className="choice">
         <legend>{t("how")}</legend>
-        <Check type="radio" name={name} checked={v.mode === "link"} onChange={() => set({ mode: "link" })} label={t("how.link")} hint={t("how.link.hint")} />
-        <Check type="radio" name={name} checked={v.mode === "people"} disabled={!mailEnabled} onChange={() => set({ mode: "people" })} label={t("how.people")} hint={t(mailEnabled ? "how.people.hint" : "how.people.off")} />
+        <Check type="radio" name={name} checked={link} onChange={() => set({ mode: "link" })} label={t("how.link")} hint={t("how.link.hint")} />
+        <Check type="radio" name={name} checked={!link} disabled={!mailEnabled} onChange={() => set({ mode: "people" })} label={t("how.people")} hint={t(mailEnabled ? "how.people.hint" : "how.people.off")} />
       </fieldset>
-      {v.mode === "people" ? (
-        <>
-          <Field label={t("emails")} hint={t("emails.hint")}>
-            {(id, hint) => <textarea id={id} aria-describedby={hint} rows={3} required inputMode="email" autoCapitalize="none" spellCheck={false} value={v.emails} onChange={(e) => set({ emails: e.target.value })} />}
-          </Field>
-          <Check checked={v.renew} onChange={(e) => set({ renew: e.target.checked })} label={t("renew")} hint={t("renew.hint")} />
-        </>
-      ) : (
-        <details>
-          <summary>{t("link.options")}</summary>
-          <Field label={t("link.label")} hint={t("link.label.hint")} maxLength={80} value={v.label} onChange={(e) => set({ label: e.target.value })} />
-          <Field label={t("link.passphrase")} hint={t("link.passphrase.hint")} maxLength={200} autoComplete="off" value={v.passphrase} onChange={(e) => set({ passphrase: e.target.value })} />
-          <Field label={t("link.maxOpens")} type="number" min={1} max={1000} value={v.maxOpens} onChange={(e) => set({ maxOpens: e.target.value })} />
-        </details>
+      {!link && (
+        <Field label={t("emails")} hint={t("emails.hint")}>
+          {(id, hint) => <textarea id={id} aria-describedby={hint} rows={3} required inputMode="email" autoCapitalize="none" spellCheck={false} value={v.emails} onChange={(e) => set({ emails: e.target.value })} />}
+        </Field>
       )}
+      <div className="pair">
+        {expires}
+        {link && (
+          <Field label={t("link.maxOpens")}>{(id) => (
+            <select id={id} value={v.maxOpens} onChange={(e) => set({ maxOpens: e.target.value })}>
+              <option value="">{t("opens.any")}</option>
+              {OPENS.map((n) => <option key={n} value={n}>{t("opens.n", { n })}</option>)}
+            </select>
+          )}</Field>
+        )}
+      </div>
+      {link && (
+        <div>
+          <Check checked={v.protect} onChange={(e) => set({ protect: e.target.checked, passphrase: "" })} label={t("passphrase.use")} />
+          {v.protect && <Field label={t("link.passphrase")} hint={t("link.passphrase.hint")} required maxLength={200} autoComplete="off" autoFocus value={v.passphrase} onChange={(e) => set({ passphrase: e.target.value })} />}
+        </div>
+      )}
+      <details>
+        <summary>{t("more")}</summary>
+        {children}
+        {link ? <Field label={t("link.label")} hint={t("link.label.hint")} maxLength={80} value={v.label} onChange={(e) => set({ label: e.target.value })} />
+          : <Check checked={v.renew} onChange={(e) => set({ renew: e.target.checked })} label={t("renew")} hint={t("renew.hint")} />}
+      </details>
     </>
   );
 }
@@ -89,14 +105,20 @@ export function useTargets() {
     }
     if (v.mode === "link") return { links: [linkOf(v)], enrolls: [], recipients: [] };
     const emails = addresses(v.emails);
-    if (v.renew) return { links: [], enrolls: emails, recipients: [] };
+    const enrollBoxKey = deriveEnrollBoxKey(prf, tenantId);
+    if (v.renew) {
+      await withPins(prf, tenantId, (pins) => forgetRecipients(emails, pins));
+      return { links: [], enrolls: emails, enrollBoxKey, recipients: [] };
+    }
     const reply = await api.json<LookupReply>("POST", "/recipients/lookup", { emails });
-    const trust = await withPins(prf, tenantId, (pins) => judgeRecipients(emails, reply, deriveIdentity(prf, "member", tenantId), tenantId, pins));
+    const trust = await withPins(prf, tenantId, (pins) => judgeRecipients(emails, reply, enrollBoxKey, tenantId, pins));
     const changed = trust.filter((x) => x.state === "changed").map((x) => x.email);
     if (changed.length && !(await ask({ title: t("key.changed.title"), body: t("key.changed.body"), lines: changed, action: t("key.changed.accept") }))) return null;
+    if (changed.length) await withPins(prf, tenantId, (pins) => forgetRecipients(changed, pins));
     return {
       links: [],
       enrolls: trust.filter((x) => x.state !== "trusted").map((x) => x.email),
+      enrollBoxKey,
       recipients: trust.filter((x) => x.state === "trusted").map(({ id, publicKey }) => ({ id, publicKey })),
     };
   };
@@ -113,7 +135,11 @@ export function SentLinks({ sent, passphrase, direct }: { sent: SentTargets; pas
       {direct > 0 && <p className="ok">{t("sent.direct", { n: direct })}</p>}
       {sent.links.map((l) => (
         <section key={l.url} className="card">
-          <CopyBox label={l.label ? t("sent.linkFor", { label: l.label }) : t("sent.link")} value={l.url} />
+          <Field label={l.label ? t("sent.linkFor", { label: l.label }) : t("sent.link")} readOnly value={l.url} onFocus={(e) => e.currentTarget.select()} />
+          <div className="actions">
+            <Copy text={l.url} label={t("copy.link")} primary />
+            {"share" in navigator && <button type="button" className="secondary" onClick={() => void navigator.share({ url: l.url }).catch(() => {})}>{t("share")}</button>}
+          </div>
           <p className="hint">{t(passphrase ? "sent.link.passphrase" : "sent.link.hint")}</p>
         </section>
       ))}

@@ -37,8 +37,10 @@ export interface GrantRow {
 }
 export type NewGrant = Partial<Omit<GrantRow, "id" | "package_id" | "state" | "opens">> & { kind: GrantRow["kind"]; wrapped: Uint8Array };
 
-const TICKET_TTL = 3600_000;
+/** Long enough for 1 GB over a slow connection. Revoking and expiry end a ticket at once. */
+const TICKET_TTL = 4 * 3600_000;
 export const partCount = (size: number): number => Math.ceil(size / PART_SIZE);
+const partSize = (fileSize: number, part: number): number => Math.min(PART_SIZE, fileSize - part * PART_SIZE);
 export const blobPrefix = (tenantId: string, packageId: string): string => `${tenantId}/${packageId}`;
 const blobKey = (tenantId: string, packageId: string, idx: number, part: number) => `${blobPrefix(tenantId, packageId)}/${idx}/${part}`;
 
@@ -85,8 +87,15 @@ export async function putPart(s: Scope, blobs: BlobStore, memberId: string, id: 
   check();
   const file = s.get<{ size: number }>("SELECT size FROM package_files WHERE package_id = $id AND idx = $idx AND tenant_id = $t", { id, idx });
   if (!file || !Number.isInteger(part) || part < 0 || part >= partCount(file.size)) throw notFound();
-  await blobs.put(blobKey(s.tenantId, id, idx, part), data, Math.min(PART_SIZE, file.size - part * PART_SIZE));
-  check();
+  await blobs.put(blobKey(s.tenantId, id, idx, part), data, partSize(file.size, part));
+  try {
+    check();
+  } catch (e) {
+    // Ended while this part was on its way, perhaps after the cleanup. A finished delivery keeps its parts.
+    const state = s.get<{ state: string }>("SELECT state FROM packages WHERE id = $id AND tenant_id = $t", { id })?.state;
+    if (state !== "ready") await blobs.deletePrefix(blobPrefix(s.tenantId, id));
+    throw e;
+  }
   s.run("INSERT OR IGNORE INTO package_parts (tenant_id, package_id, idx, part) VALUES ($t, $id, $idx, $part)", { id, idx, part });
 }
 
@@ -145,7 +154,7 @@ export function openGrant(s: Scope, g: GrantRow, actor: string, now: number) {
       hash: hashToken(ticket), packageId: p.id, grantId: g.id, expires: now + TICKET_TTL,
     });
     recordEvent(s, { kind: g.kind === "audit" ? "audit_opened" : "package_opened", actor, packageId: p.id }, now);
-    return { package: p, ticket };
+    return { package: p, ticket, first: g.opens === 0 };
   });
 }
 
@@ -164,25 +173,8 @@ export function countUsage(s: Scope, column: "transfer_bytes" | "mails", amount:
   });
 }
 
-export function fileStream(s: Scope, blobs: BlobStore, packageId: string, idx: number): { size: number; stream: ReadableStream<Uint8Array> } {
+export async function readPart(s: Scope, blobs: BlobStore, packageId: string, idx: number, part: number): Promise<{ size: number; stream: ReadableStream<Uint8Array> }> {
   const file = s.get<{ size: number }>("SELECT size FROM package_files WHERE package_id = $packageId AND idx = $idx AND tenant_id = $t", { packageId, idx });
-  if (!file) throw notFound();
-  const parts = partCount(file.size);
-  async function* read() {
-    for (let part = 0; part < parts; part++) yield* await blobs.get(blobKey(s.tenantId, packageId, idx, part));
-  }
-  const it = read();
-  return {
-    size: file.size,
-    stream: new ReadableStream<Uint8Array>({
-      async pull(c) {
-        const r = await it.next();
-        if (r.done) c.close();
-        else c.enqueue(r.value);
-      },
-      async cancel() {
-        await it.return(undefined);
-      },
-    }, { highWaterMark: 1, size: (x) => (x?.length ?? 0) / CHUNK_SIZE }),
-  };
+  if (!file || !Number.isInteger(part) || part < 0 || part >= partCount(file.size)) throw notFound();
+  return { size: partSize(file.size, part), stream: await blobs.get(blobKey(s.tenantId, packageId, idx, part)) };
 }

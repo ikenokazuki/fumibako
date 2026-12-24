@@ -79,7 +79,7 @@ export function mailRoutes(deps: Deps, target: "org" | "server"): Hono<Env> {
     const out = await mailer.sendVia(r, tenant.name, member.email, renderMail("test", { code }));
     return c.json({ ok: out.ok, response: out.response });
   });
-  app.post("/enable", requireMember(deps, need), async (c) => {
+  app.post("/enable", requireMember(deps, { ...need, recent: true }), async (c) => {
     const b = await body(c, { enabled: bool, code: optional(str(6, 6)), consent: optional(oneOf("yes")) });
     const r = row(c);
     if (b.enabled && !r.tested_at) {

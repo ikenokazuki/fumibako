@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { toBase64Url } from "../../shared/bytes.ts";
 import type { ApiError } from "../../shared/client/api.ts";
-import { enroll, receive, receiveOptions, requestCode } from "../../shared/client/enroll.ts";
+import { enroll, type PasskeyChoice, receive, receiveOptions, requestCode } from "../../shared/client/enroll.ts";
 import { downloadFile, openWithIdentity, parseLink, type LinkInfo } from "../../shared/client/receive.ts";
 import type { SendContext } from "../../shared/client/send.ts";
-import { acceptAuditKeys, judgeRecipients, loadPins, savePins, unknownAuditKeys, type LookupReply, type Pins } from "../../shared/client/trust.ts";
-import { deriveIdentity, derivePinKey } from "../../shared/identity.ts";
+import { deriveEnrollKey, newLinkKey, sealEnrollKey } from "../../shared/link.ts";
+import { acceptAuditKeys, forgetRecipients, judgeRecipients, loadPins, savePins, unknownAuditKeys, type LookupReply, type Pins } from "../../shared/client/trust.ts";
+import { deriveEnrollBoxKey, deriveIdentity, derivePinKey, enrollmentTag } from "../../shared/identity.ts";
+import { wrapFor } from "../../shared/wrap.ts";
 import { type Client, file, Fixture } from "../helpers/fixture.ts";
 
 let f: Fixture;
@@ -17,6 +19,8 @@ const BOB = "bob@example.net";
 const code = async (p: Promise<unknown>) => p.then(() => "OK", (e: ApiError) => e.code ?? e.message);
 const text = async (c: Client, p: Awaited<ReturnType<typeof enroll>>, i = 0) => new Response(await downloadFile(c.api(), p, i)).text();
 const mailedCode = () => /\d{6}/.exec(f.mails.at(-1)!.text)![0];
+const boxKey = (c: Client) => deriveEnrollBoxKey(c.prf(), c.tenantId);
+const openAgain = (c: Client, id: string) => receiveOptions(c.api(), id).then((i) => receive(c.api(), c.passkeys, i));
 const noPins = (): Pins => ({ v: 1, r: {}, a: {} });
 
 async function start(c: Client, url: string) {
@@ -25,15 +29,15 @@ async function start(c: Client, url: string) {
   await requestCode(c.api(), l.grantId, l.linkKey, info);
   return { ...l, info };
 }
-async function enrolled(sender = o, email = BOB, c = f.client(), existing = false) {
+async function enrolled(sender = o, email = BOB, c = f.client(), passkey: PasskeyChoice = "new") {
   const s = await sender.send({ enrolls: [email] });
   const l = await start(c, s.enrolls[0]!.url);
   c.tenantId = l.info.tenantId;
-  const p = await enroll(c.api(), c.passkeys, { ...l, code: mailedCode(), existing });
+  const p = await enroll(c.api(), c.passkeys, { ...l, code: mailedCode(), passkey });
   return { client: c, package: p, sent: s };
 }
 const lookup = (c: Client, emails = [BOB]) => c.api().json<LookupReply>("POST", "/recipients/lookup", { emails });
-const judge = async (c: Client, pins = noPins()) => judgeRecipients([BOB], await lookup(c), c.identity(), c.tenantId, pins)[0]!;
+const judge = async (c: Client, pins = noPins()) => judgeRecipients([BOB], await lookup(c), boxKey(c), c.tenantId, pins)[0]!;
 
 describe("first delivery", () => {
   test("link, code and passkey open the files; the second delivery needs the passkey alone", async () => {
@@ -60,7 +64,7 @@ describe("first delivery", () => {
     const l = await start(c, (await o.send({ enrolls: [BOB] })).enrolls[0]!.url);
     const right = mailedCode();
     const wrong = right === "000000" ? "111111" : "000000";
-    const attempt = (x: string) => code(enroll(c.api(), c.passkeys, { ...l, code: x, existing: false }));
+    const attempt = (x: string) => code(enroll(c.api(), c.passkeys, { ...l, code: x, passkey: "new" }));
     expect(await code(requestCode(c.api(), l.grantId, l.linkKey, l.info))).toBe("CODE_TOO_SOON");
     for (let i = 0; i < 5; i++) expect(await attempt(wrong)).toBe("CODE_WRONG");
     expect(await attempt(right)).toBe("CODE_EXPIRED");
@@ -77,7 +81,7 @@ describe("first delivery", () => {
     expect(f.mails.length).toBe(before);
     const c = f.client();
     const st = await start(c, s.enrolls[0]!.url);
-    await enroll(c.api(), c.passkeys, { ...st, code: mailedCode(), existing: false });
+    await enroll(c.api(), c.passkeys, { ...st, code: mailedCode(), passkey: "new" });
     expect((await f.client().call("GET", `/api/links/${l.grantId}`)).body.enrolled).toBe(true);
     expect((await f.client().call("POST", `/api/enroll/${l.grantId}/code`, { authToken: toBase64Url(new Uint8Array(32)) })).body.error).toBe("ALREADY_ENROLLED");
   });
@@ -86,7 +90,7 @@ describe("first delivery", () => {
     const [a, b] = [f.client(), f.client()];
     const l = await start(a, url);
     const c = mailedCode();
-    const r = await Promise.all([a, b].map((x) => code(enroll(x.api(), x.passkeys, { ...l, code: c, existing: false }))));
+    const r = await Promise.all([a, b].map((x) => code(enroll(x.api(), x.passkeys, { ...l, code: c, passkey: "new" }))));
     expect(r.sort()).toEqual(["ALREADY_ENROLLED", "OK"]);
     expect(f.db.query("SELECT count(*) n FROM passkeys WHERE recipient_id IS NOT NULL").get()).toEqual({ n: 1 });
   });
@@ -96,8 +100,31 @@ describe("first delivery", () => {
   });
   test("one passkey serves two addresses in the same organization", async () => {
     const { client: bob } = await enrolled();
-    const second = await enrolled(o, "bob.work@example.net", bob, true);
+    const first = await judge(o);
+    if (first.state !== "trusted") throw new Error(first.state);
+    const earlier = await o.send({ recipients: [first] });
+    const second = await enrolled(o, "bob.work@example.net", bob, "existing");
     expect(await text(bob, second.package)).toBe("hello");
+    for (const id of [earlier.packageId, (await o.send({ recipients: [first] })).packageId, second.sent.packageId]) expect(await text(bob, await openAgain(bob, id))).toBe("hello");
+  });
+});
+
+describe("a second first-time link for someone who is registered", () => {
+  test("does not touch earlier deliveries unless the person says the passkey is lost", async () => {
+    const { client: bob } = await enrolled();
+    const t = await judge(o);
+    if (t.state !== "trusted") throw new Error(t.state);
+    const earlier = await o.send({ recipients: [t] });
+    const carol = await f.join(o, "carol@example.com");
+    const l = await start(bob, (await carol.send({ enrolls: [BOB] })).enrolls[0]!.url);
+    const c = mailedCode();
+    expect(await code(enroll(bob.api(), bob.passkeys, { ...l, code: c, passkey: "new" }))).toBe("ALREADY_REGISTERED");
+    const stranger = f.client();
+    await stranger.passkeys.create({ challenge: "AAAA" });
+    expect(await code(enroll(stranger.api(), stranger.passkeys, { ...l, code: c, passkey: "existing" }))).not.toBe("OK");
+    expect(await text(bob, await enroll(bob.api(), bob.passkeys, { ...l, code: c, passkey: "existing" }))).toBe("hello");
+    expect(await text(bob, await openAgain(bob, earlier.packageId))).toBe("hello");
+    expect((await judge(carol)).state).toBe("trusted");
   });
 });
 
@@ -117,7 +144,34 @@ describe("a server that lies", () => {
     expect((await judge(m)).state).toBe("enroll");
     const reply = await lookup(o);
     reply.recipients[0]!.proof = null;
-    expect(judgeRecipients([BOB], reply, o.identity(), o.tenantId, noPins())[0]!.state).toBe("enroll");
+    expect(judgeRecipients([BOB], reply, boxKey(o), o.tenantId, noPins())[0]!.state).toBe("enroll");
+  });
+  test("a proof made with only the sender's public key is refused", async () => {
+    await enrolled();
+    const packageId = crypto.getRandomValues(new Uint8Array(16));
+    const linkKey = newLinkKey();
+    const tag = enrollmentTag(deriveEnrollKey(linkKey, packageId), { tenantId: o.tenantId, packageId, email: BOB, publicKey: evil.publicKey });
+    const reply = await lookup(o);
+    const judged = (senderWrapped: Uint8Array) => {
+      Object.assign(reply.recipients[0]!, { publicKey: toBase64Url(evil.publicKey), proof: { packageId: toBase64Url(packageId), senderWrapped: toBase64Url(senderWrapped), tag: toBase64Url(tag) } });
+      return judgeRecipients([BOB], reply, boxKey(o), o.tenantId, noPins())[0]!.state;
+    };
+    expect(judged(wrapFor(o.identity().publicKey, linkKey, { purpose: "sender", packageId }))).toBe("enroll");
+    expect(judged(sealEnrollKey(new Uint8Array(32), linkKey, packageId, BOB))).toBe("enroll");
+    // The control: only a box made with the sender's own secret is accepted.
+    expect(judged(sealEnrollKey(boxKey(o), linkKey, packageId, BOB))).toBe("trusted");
+  });
+  test("a key that was replaced cannot be brought back with its old, genuine proof", async () => {
+    await enrolled();
+    const pins = noPins();
+    const old = await lookup(o);
+    await judge(o, pins);
+    await enrolled(o, BOB, f.client(), "replace");
+    expect((await judge(o, pins)).state).toBe("trusted");
+    const again = () => judgeRecipients([BOB], old, boxKey(o), o.tenantId, pins)[0]!.state;
+    expect(again()).toBe("changed");
+    forgetRecipients([BOB], pins);
+    expect(again()).toBe("trusted");
   });
   test("an unknown audit key is noticed", async () => {
     await o.call("POST", "/api/audit/keys", { publicKey: toBase64Url(o.identity("audit").publicKey) });
@@ -137,8 +191,8 @@ test("a lost passkey: a new link replaces the key, and older deliveries say so",
   const t = await judge(o, pins);
   if (t.state !== "trusted") throw new Error(t.state);
   const old = await o.send({ recipients: [t] });
-  const { client: bob2 } = await enrolled();
-  expect(await code(receiveOptions(bob2.api(), old.packageId).then((i) => receive(bob2.api(), bob2.passkeys, i)))).toBe("KEY_REPLACED");
+  const { client: bob2 } = await enrolled(o, BOB, f.client(), "replace");
+  expect(await code(openAgain(bob2, old.packageId))).toBe("KEY_REPLACED");
   // This sender made the new link, so the new key is proven at once.
   expect((await judge(o, pins)).state).toBe("trusted");
 });

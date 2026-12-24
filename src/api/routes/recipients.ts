@@ -6,10 +6,10 @@ import { recordEvent } from "../../audit/events.ts";
 import { authenticationOptions, registrationOptions, takeChallenge, verifyAuthentication, verifyRegistration, type StoredPasskey } from "../../auth/webauthn.ts";
 import { AppError } from "../../errors.ts";
 import { hashToken, newId, sameHash } from "../../ids.ts";
-import { MAX_RECIPIENTS } from "../../limits.ts";
+import { DAY, MAX_RECIPIENTS } from "../../limits.ts";
 import { assertDeliverable, getPackage, insertGrant, openGrant, type GrantRow } from "../../packages/store.ts";
 import { Scope } from "../../tenants/scope.ts";
-import { body, bool, bytes, email, int, list, obj, RateLimiter, requireMember, str, type Deps, type Env } from "../context.ts";
+import { body, bytes, email, int, list, obj, oneOf, RateLimiter, requireMember, str, type Deps, type Env } from "../context.ts";
 import { findGrant, linkProof, notifyOpened } from "./links.ts";
 import { b64 } from "./packages.ts";
 
@@ -49,12 +49,14 @@ export function recipientRoutes(deps: Deps): Hono<Env> {
   return app;
 }
 
-interface EnrollData { grantId: string; mode: "new" | "existing" }
+interface EnrollData { grantId: string; passkey: "new" | "existing" | "replace" }
 
 /** First delivery to an address: link key, code sent to that address, then a passkey. */
 export function enrollRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
   const { db, config, now, mailer } = deps;
   const app = new Hono<Env>();
+  // Five guesses for each code, so without a limit on codes someone with the link could go on guessing.
+  const codes = new RateLimiter(20, DAY);
   const ready = (grantId: string, authToken: Uint8Array) => {
     const found = findGrant(deps, grantId, ["enroll"]);
     const p = getPackage(found.s, found.grant.package_id);
@@ -67,6 +69,7 @@ export function enrollRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
   app.post("/:id/code", async (c) => {
     const { authToken } = await body(c, { authToken: bytes(32) });
     const { s, tenant, grant, package: p } = ready(c.req.param("id"), authToken);
+    codes.hit(grant.id, now());
     if (!mailer.enabled(tenant.id)) throw new AppError(409, "MAIL_DISABLED");
     const code = String(randomInt(1_000_000)).padStart(6, "0");
     s.transaction(() => {
@@ -86,15 +89,17 @@ export function enrollRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
 
   /** `existing`: the browser already has a passkey for this site, perhaps from another organization. */
   app.post("/:id/options", async (c) => {
-    const b = await body(c, { authToken: bytes(32), code: str(6, 6), existing: bool });
+    const b = await body(c, { authToken: bytes(32), code: str(6, 6), passkey: oneOf("new", "existing", "replace") });
     const { s, tenant, grant } = ready(c.req.param("id"), b.authToken);
     const row = s.get<{ code_hash: string; expires_at: number }>("UPDATE codes SET attempts = attempts + 1 WHERE grant_id = $id AND tenant_id = $t AND attempts < $max RETURNING code_hash, expires_at", { id: grant.id, max: CODE_ATTEMPTS });
     if (!row || row.expires_at < now()) throw new AppError(410, "CODE_EXPIRED");
     if (!sameHash(hashToken(`${grant.id}:${b.code}`), row.code_hash)) throw new AppError(400, "CODE_WRONG");
     // A right code does not use up an attempt: the person may cancel the passkey prompt and try again.
     s.run("UPDATE codes SET attempts = attempts - 1 WHERE grant_id = $id AND tenant_id = $t", { id: grant.id });
-    const data: EnrollData = { grantId: grant.id, mode: b.existing ? "existing" : "new" };
-    const options = b.existing
+    // Said only after the code: whether an address is registered is nobody else's business.
+    if (b.passkey === "new" && s.get("SELECT 1 FROM recipients WHERE tenant_id = $t AND email = $email", { email: grant.email })) throw new AppError(409, "ALREADY_REGISTERED");
+    const data: EnrollData = { grantId: grant.id, passkey: b.passkey };
+    const options = b.passkey === "existing"
       ? await authenticationOptions(db, config, now(), { tenantId: tenant.id, flow: "enroll", data })
       : await registrationOptions(db, config, now(), { tenantId: tenant.id, flow: "enroll", data, userName: grant.email!, orgName: tenant.name });
     return c.json({ ...options, email: grant.email, wrapped: b64(grant.wrapped) });
@@ -104,7 +109,7 @@ export function enrollRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
     const b = await body(c, { challengeId: str(64), response: obj<RegistrationResponseJSON | AuthenticationResponseJSON>, publicKey: bytes(PUBLIC_KEY_SIZE), tag: bytes(32), wrapped: bytes(1193) });
     const ch = takeChallenge<EnrollData>(db, b.challengeId, "enroll", now());
     let passkey: StoredPasskey;
-    if (ch.data.mode === "new") passkey = await verifyRegistration(config, ch.challenge, b.response as RegistrationResponseJSON);
+    if (ch.data.passkey !== "existing") passkey = await verifyRegistration(config, ch.challenge, b.response as RegistrationResponseJSON);
     else {
       // A passkey belongs to this site, not to one organization, so any organization's record of it can verify it.
       const known = db.query("SELECT * FROM passkeys WHERE credential_id = $cid LIMIT 1").get({ cid: String(b.response.id) }) as StoredPasskey | null;
@@ -121,11 +126,12 @@ export function enrollRoutes(deps: Deps, proofs: RateLimiter): Hono<Env> {
       const id = old?.id ?? newId();
       if (!old) s.run("INSERT INTO recipients (id, tenant_id, email, public_key, created_at) VALUES ($id, $t, $email, $key, $at)", { id, email: g.email, key: b.publicKey, at });
       else if (Buffer.compare(old.public_key, b.publicKey) !== 0) {
+        if (ch.data.passkey !== "replace") throw new AppError(409, "ALREADY_REGISTERED");
         s.run("UPDATE recipients SET public_key = $key WHERE id = $id AND tenant_id = $t", { id, key: b.publicKey });
         // Earlier deliveries were wrapped for the lost key; senders see that they have to add this person again.
         s.run("UPDATE grants SET state = 'used', wrapped = NULL WHERE recipient_id = $id AND tenant_id = $t AND kind = 'recipient'", { id });
       }
-      s.run("DELETE FROM passkeys WHERE tenant_id = $t AND (recipient_id = $id OR (recipient_id IS NOT NULL AND credential_id = $cid))", { id, cid: passkey.credential_id });
+      s.run("DELETE FROM passkeys WHERE tenant_id = $t AND recipient_id = $id", { id });
       s.run("INSERT INTO passkeys (id, tenant_id, recipient_id, credential_id, public_key, counter, transports, created_at) VALUES ($pid, $t, $id, $cid, $cose, $counter, $transports, $at)", {
         pid: newId(), id, cid: passkey.credential_id, cose: passkey.public_key, counter: passkey.counter, transports: passkey.transports, at,
       });

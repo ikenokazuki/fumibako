@@ -62,7 +62,7 @@ export function MailForm({ base }: { base: "/mail" | "/operator/mail" }) {
   return (
     <Loaded from={data}>{({ settings: s, fallback }) => (
       <>
-        <p>{t(s?.enabled ? "mail.on" : fallback ? "mail.fallback" : "mail.off")}</p>
+        <p>{t(s?.enabled ? "mail.on" : fallback && !s ? "mail.fallback" : "mail.off")}</p>
         <Form key={JSON.stringify(s)} onSubmit={(d) => save.run(async () => {
           const password = d("password");
           await confirmed(() => api.json("PUT", base, {
@@ -91,14 +91,14 @@ export function MailForm({ base }: { base: "/mail" | "/operator/mail" }) {
                 <h2>{t("mail.start")}</h2>
                 {!s.tested && <><button type="button" className="secondary" disabled={test.busy} onClick={() => test.run(async () => setResult(await api.json("POST", `${base}/test`, {})))}>{t("mail.test")}</button>
                   {result && <p role="status">{result.ok ? t("mail.test.sent") : `${t("mail.test.failed")} ${result.response}`}</p>}</>}
-                <Form onSubmit={(d) => test.run(async () => { await api.json("POST", `${base}/enable`, { enabled: true, code: d("code") || null, consent: d("consent") ? "yes" : null }); await data.reload(); })}>
+                <Form onSubmit={(d) => test.run(async () => { await confirmed(() => api.json("POST", `${base}/enable`, { enabled: true, code: d("code") || null, consent: d("consent") ? "yes" : null })); await data.reload(); })}>
                   {!s.tested && <Field label={t("mail.test.code")} name="code" required pattern="\d{6}" inputMode="numeric" autoComplete="off" />}
                   <Check name="consent" required label={t("mail.consent")} />
                   <Alert error={test.error} />
                   <button disabled={test.busy}>{t("mail.start")}</button>
                 </Form>
               </>
-            ) : <button type="button" className="secondary" disabled={test.busy} onClick={() => test.run(async () => { await api.json("POST", `${base}/enable`, { enabled: false }); await data.reload(); })}>{t("mail.stop")}</button>}
+            ) : <button type="button" className="secondary" disabled={test.busy} onClick={() => test.run(async () => { await confirmed(() => api.json("POST", `${base}/enable`, { enabled: false })); await data.reload(); })}>{t("mail.stop")}</button>}
           </>
         )}
       </>
@@ -216,7 +216,7 @@ const GB = 1024 ** 3;
 
 export function Operator() {
   const { t, size, date } = useT();
-  const { me } = useSession();
+  const { me, confirmed } = useSession();
   const orgs = useData<{ month: string; orgs: Org[] }>("/operator/orgs");
   const reports = useData<{ reports: { id: string; reason: "malware" | "illegal" | "harassment" | "other"; detail: string; state: "open" | "closed"; createdAt: number; orgName: string; packageId: string }[] }>("/operator/reports");
   const [invite, setInvite] = useState<string | null>(null);
@@ -230,7 +230,7 @@ export function Operator() {
         <li key={r.id} className="card">
           <p><strong>{r.orgName}</strong> {t(`reason.${r.reason}`)} <span className="muted">{date(r.createdAt)} · {t(`op.report.${r.state}`)}</span></p>
           {r.detail && <p className="message">{r.detail}</p>}
-          {r.state === "open" && <div className="actions">{(["close", "revoke", "suspend"] as const).map((action) => <Confirm key={action} danger={action !== "close"} trigger={t(`op.${action}`)} title={t(`op.${action}`)} action={t(`op.${action}`)} onConfirm={async () => { await api.json("POST", `/operator/reports/${r.id}`, { action }); await Promise.all([reports.reload(), orgs.reload()]); }}><p>{t(`op.${action}.body`)}</p></Confirm>)}</div>}
+          {r.state === "open" && <div className="actions">{(["close", "revoke", "suspend"] as const).map((action) => <Confirm key={action} danger={action !== "close"} trigger={t(`op.${action}`)} title={t(`op.${action}`)} action={t(`op.${action}`)} onConfirm={async () => { await confirmed(() => api.json("POST", `/operator/reports/${r.id}`, { action })); await Promise.all([reports.reload(), orgs.reload()]); }}><p>{t(`op.${action}.body`)}</p></Confirm>)}</div>}
         </li>
       ))}</ul>}</Loaded>
       <h2>{t("op.orgs")}</h2>
@@ -239,7 +239,7 @@ export function Operator() {
           <summary>{o.name} ({o.slug}) — {t(`op.${o.status}`)}</summary>
           <p>{t("op.use", { members: o.members, storage: size(o.storageBytes), transfer: size(o.transferBytes), mails: o.mails, month: d.month })}</p>
           <Form onSubmit={(f) => run(async () => {
-            await api.json("PUT", `/operator/orgs/${o.id}`, { status: f("suspended") ? "suspended" : "active", maxStorageBytes: limit(f("storage"), GB), maxMonthlyTransferBytes: limit(f("transfer"), GB), maxMonthlyMails: limit(f("mails")), maxMembers: limit(f("members")) });
+            await confirmed(() => api.json("PUT", `/operator/orgs/${o.id}`, { status: f("suspended") ? "suspended" : "active", maxStorageBytes: limit(f("storage"), GB), maxMonthlyTransferBytes: limit(f("transfer"), GB), maxMonthlyMails: limit(f("mails")), maxMembers: limit(f("members")) }));
             await orgs.reload();
           })}>
             <p className="hint">{t("op.limits.hint")}</p>
@@ -252,7 +252,7 @@ export function Operator() {
           </Form>
         </details>
       ))}</>}</Loaded>
-      <button type="button" className="secondary" disabled={busy} onClick={() => run(async () => setInvite((await api.json<{ url: string }>("POST", "/operator/invites", {})).url))}>{t("op.invite")}</button>
+      <button type="button" className="secondary" disabled={busy} onClick={() => run(async () => setInvite((await confirmed(() => api.json<{ url: string }>("POST", "/operator/invites", {}))).url))}>{t("op.invite")}</button>
       {invite && <section className="card"><CopyBox label={t("op.inviteLink")} value={invite} /></section>}
       <h2>{t("op.mail")}</h2>
       <p>{t("op.mail.lead")}</p>

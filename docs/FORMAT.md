@@ -51,7 +51,7 @@ info     = L("wrap") ‖ purpose ‖ 0x00 ‖ id
 wrapped  = 0x01 ‖ ct(1120) ‖ box(HKDF(ss, SHA-256(public key), info), info, secret)
 ```
 
-`purpose` is `sender`, `recipient` or `audit`. The sender's client wraps `PK` for the sender too, as well as the link key of every link it makes, so that the sender can add recipients or show a link again.
+`purpose` is `sender`, `recipient` or `audit`. The sender's client wraps `PK` for the sender too, as well as the link key of every ordinary link it makes, so that the sender can add recipients or show a link again. The key of a first-time link is kept in another way, see below.
 
 ### Key pairs from passkeys
 
@@ -86,13 +86,22 @@ enroll key = HKDF(LK, id, L("enroll"))
 tag        = HMAC-SHA-256(enroll key, L("enrollment") ‖ organization id ‖ 0x00 ‖ id ‖ lower-case address ‖ 0x00 ‖ public key)
 ```
 
-Only someone who had the link can make this tag. The sender kept `LK` (wrapped for the sender), checks the tag before the next delivery, and remembers the fingerprint `SHA-256(public key)`.
+Only someone who had the link can make this tag. The sender keeps `LK` in a box that only the sender can make:
 
-Remembered fingerprints are stored on the server as `box(HKDF(P, "", L("pins") ‖ organization id), L("pins-box"), JSON)`, so that the server can neither read nor change them. It could return an older version; a missing fingerprint leads to a new first-time link, never to an unchecked key.
+```
+sent key = HKDF(P, "", L("sent-enroll") ‖ organization id)
+sent box = box(sent key, L("sent-enroll-box") ‖ id ‖ lower-case address, LK)
+```
+
+It must not be wrapped for the sender's public key instead. Anyone can do that, so a server could choose an `LK` of its own and "prove" any public key with it.
+
+Before the next delivery the sender opens the box, checks the tag, and remembers the fingerprint `SHA-256(public key)`. A client must refuse a key if the box does not open or the tag is wrong. When a proven key replaces a remembered one, the client remembers the old fingerprint as retired and does not accept that key again.
+
+Remembered fingerprints are stored on the server as `box(HKDF(P, "", L("pins") ‖ organization id), L("pins-box"), JSON)` with the JSON `{ "v": 1, "r": { address: fingerprint }, "a": { audit key id: fingerprint }, "x": { address: [retired fingerprints] } }`, so that the server can neither read nor change them. It could return an older version; a missing fingerprint leads to a new first-time link, never to an unchecked key.
 
 ## Confirmation number
 
-`SHA-256(L("confirm") ‖ public key)`, its first 8 bytes as a big-endian number modulo 10¹², shown as 12 digits. Two people compare it to check an audit key. It is short: use it for comparison between people who expect it, not as an identifier.
+`SHA-256(L("confirm") ‖ public key)`, its first 16 bytes as a big-endian number modulo 10³⁰, shown as 30 digits in groups of 5. Two people compare it to check an audit key. All digits have to match: the length is what keeps an attacker from searching for a second key with the same number.
 
 ## Changes
 

@@ -18,16 +18,19 @@ export function safeName(name: string): string {
   return base.join("") + ext;
 }
 
-/** One safe name per file; repeated names get " (2)", " (3)" and so on, ignoring case as Windows and macOS do. */
+/** Windows and macOS take these for the same name. */
+const same = (n: string) => n.normalize("NFC").toLowerCase();
+
+/** One safe name per file; repeated names get " (2)", " (3)" and so on. */
 export function safeNames(names: string[], taken: string[] = []): string[] {
-  const used = new Set(taken.map((n) => n.toLowerCase()));
+  const used = new Set(taken.map(same));
   return names.map((name) => {
     const s = safeName(name);
     const dot = s.lastIndexOf(".");
     const [base, ext] = dot > 0 ? [s.slice(0, dot), s.slice(dot)] : [s, ""];
     let out = s;
-    for (let n = 2; used.has(out.toLowerCase()); n++) out = `${base} (${n})${ext}`;
-    used.add(out.toLowerCase());
+    for (let n = 2; used.has(same(out)); n++) out = `${base} (${n})${ext}`;
+    used.add(same(out));
     return out;
   });
 }

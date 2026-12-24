@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, open, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 import { AppError } from "../errors.ts";
 import type { BlobStore } from "./store.ts";
 
@@ -36,9 +37,8 @@ export class DiskBlobStore implements BlobStore {
   }
 
   async get(key: string): Promise<ReadableStream<Uint8Array>> {
-    const file = Bun.file(this.path(key));
-    if (!(await file.exists())) throw new Error("BLOB_MISSING");
-    return file.stream();
+    const file = await open(this.path(key)).catch(() => { throw new Error("BLOB_MISSING"); });
+    return Readable.toWeb(file.createReadStream({ highWaterMark: 256 * 1024 })) as unknown as ReadableStream<Uint8Array>;
   }
 
   async deletePrefix(prefix: string): Promise<void> {

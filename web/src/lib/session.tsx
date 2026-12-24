@@ -23,7 +23,7 @@ interface Session {
   secret(): Promise<Uint8Array>;
   /** The public key that came from the member's own passkey, not from the server. Remembered, so sending needs no prompt. */
   publicKey(): Promise<Uint8Array>;
-  /** Runs a change that the server allows only just after a passkey prompt. */
+  /** Runs something that needs a passkey prompt first, because it is a lasting change or because the session has ended. */
   confirmed<T>(run: () => Promise<T>): Promise<T>;
 }
 const Context = createContext<Session | null>(null);
@@ -69,7 +69,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await finish(r, "/auth/register/verify", { challengeId: o.challengeId, publicKey: toBase64Url(deriveIdentity(r.prf, "member", o.tenantId).publicKey) });
       },
       async signOut() {
-        await api.json("POST", "/auth/logout", {});
+        // Already signed out on the server, for example after a long break: forget it here too.
+        await api.json("POST", "/auth/logout", {}).catch((e: unknown) => { if (!(e instanceof ApiError && e.status === 401)) throw e; });
         setPrf(null);
         setMe(null);
       },
@@ -82,7 +83,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         try {
           return await run();
         } catch (e) {
-          if (!(e instanceof ApiError && e.code === "REAUTH_REQUIRED")) throw e;
+          if (!(e instanceof ApiError && (e.code === "REAUTH_REQUIRED" || e.code === "LOGIN_REQUIRED"))) throw e;
           await again();
           return run();
         }

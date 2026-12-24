@@ -50,6 +50,10 @@ describe("setup and sign-in", () => {
     const res = await f.app.request(`${ORIGIN}/api/auth/logout`, { method: "POST", headers: { cookie: o.cookie } });
     expect(res.status).toBe(403);
   });
+  test("a large body is refused before anyone reads it", async () => {
+    const r = await f.client().call("POST", "/api/links/x/open", { authToken: "x".repeat(100_000) });
+    expect([r.status, r.body.error]).toEqual([413, "BODY_TOO_LARGE"]);
+  });
   test("security headers", async () => {
     const r = await f.client().call("GET", "/api/health");
     expect(r.body).toEqual({ ok: true });
@@ -92,6 +96,21 @@ describe("members", () => {
     expect((await m.call("GET", "/api/auth/me")).status).toBe(401);
     expect((await m.login("acme")).status).toBe(401);
     expect((await m2.login("acme")).status).toBe(200);
+  });
+  test("an invitation cannot leave an organization without an owner, bring back a removed member or pass the limit", async () => {
+    const o = await f.owner();
+    const invite = (email: string, role: string, by = o) => by.call("POST", "/api/members/invites", { email, role });
+    expect((await invite("owner@example.com", "member")).body.error).toBe("LAST_OWNER");
+    const second = await f.join(o, "o2@example.com", "owner");
+    expect((await invite("owner@example.com", "member", second)).body.error).toBe("OPERATOR_ONLY");
+    await f.join(o, "m@example.com");
+    const token = (await invite("m@example.com", "member")).body.url.split("#")[1];
+    const { members } = (await o.call("GET", "/api/members")).body;
+    await o.call("DELETE", `/api/members/${members.find((m: { email: string }) => m.email === "m@example.com").id}`);
+    expect((await f.client().register("/api/auth/invite/options", { token, name: "M" })).body.error).toBe("INVITE_INVALID");
+    const later = (await invite("m@example.com", "member")).body.url.split("#")[1];
+    f.db.query("UPDATE tenants SET max_members = 2").run();
+    expect((await f.client().register("/api/auth/invite/options", { token: later, name: "M" })).body.error).toBe("MEMBER_LIMIT");
   });
   test("adding people needs a recent passkey check", async () => {
     const o = await f.owner();

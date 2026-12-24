@@ -5,7 +5,7 @@ import { toBase64Url } from "../../shared/bytes.ts";
 import { Api } from "../../shared/client/api.ts";
 import type { Passkeys } from "../../shared/client/enroll.ts";
 import { sendPackage, type SendContext, type SendRequest, type SourceFile } from "../../shared/client/send.ts";
-import { deriveIdentity, PRF_SALT } from "../../shared/identity.ts";
+import { deriveEnrollBoxKey, deriveIdentity, PRF_SALT } from "../../shared/identity.ts";
 import { createApp } from "../../src/api/app.ts";
 import type { Deps } from "../../src/api/context.ts";
 import type { Config } from "../../src/config.ts";
@@ -75,7 +75,7 @@ export class Client {
   async send(r: Partial<SendRequest> = {}) {
     const api = this.api();
     return sendPackage(api, await api.json<SendContext>("GET", "/packages/context"), {
-      files: [file("a.txt", "hello")], message: "", expiresInDays: 7, notify: false, links: [], enrolls: [], recipients: [], senderPublicKey: this.identity().publicKey, ...r,
+      files: [file("a.txt", "hello")], message: "", expiresInDays: 7, notify: false, links: [], enrolls: [], recipients: [], senderPublicKey: this.identity().publicKey, enrollBoxKey: deriveEnrollBoxKey(this.prf(), this.tenantId), ...r,
     }, []);
   }
 

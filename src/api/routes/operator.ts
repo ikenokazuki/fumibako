@@ -13,6 +13,7 @@ export function operatorRoutes(deps: Deps): Hono<Env> {
   const { db, config, now } = deps;
   const app = new Hono<Env>();
   const operator = requireMember(deps, { operator: true });
+  const recent = requireMember(deps, { operator: true, recent: true });
   const operatorOrToken: MiddlewareHandler<Env> = async (c, next) => {
     const token = /^Bearer (.+)$/.exec(c.req.header("authorization") ?? "")?.[1];
     if (token && config.operatorToken && sameHash(hashToken(token), hashToken(config.operatorToken))) return next();
@@ -33,14 +34,14 @@ export function operatorRoutes(deps: Deps): Hono<Env> {
     });
   });
   const limit = optional(int(0, Number.MAX_SAFE_INTEGER));
-  app.put("/orgs/:id", operator, async (c) => {
+  app.put("/orgs/:id", recent, async (c) => {
     const b = await body(c, { status: oneOf("active", "suspended"), maxStorageBytes: limit, maxMonthlyTransferBytes: limit, maxMonthlyMails: limit, maxMembers: limit });
     const id = c.req.param("id");
     if (b.status === "suspended" && id === c.get("session").tenant.id) throw new AppError(409, "OWN_ORG");
-    if (db.query("UPDATE tenants SET status = $status, max_storage_bytes = $maxStorageBytes, max_monthly_transfer_bytes = $maxMonthlyTransferBytes, max_monthly_mails = $maxMonthlyMails, max_members = $maxMembers WHERE id = $id").run({ ...b, id }).changes !== 1) throw notFound();
+    if (db.query("UPDATE tenants SET status = $status, max_storage_bytes = $maxStorageBytes, max_monthly_transfer_bytes = $maxMonthlyTransferBytes, max_monthly_mails = $maxMonthlyMails, max_members = $maxMembers WHERE id = $id").run({ ...b, id }) !== 1) throw notFound();
     return c.json({ ok: true });
   });
-  app.post("/invites", operator, (c) => {
+  app.post("/invites", recent, (c) => {
     const token = newToken();
     db.query("INSERT INTO org_invites (token_hash, tenant_id, expires_at) VALUES ($hash, '', $expires)").run({ hash: hashToken(token), expires: now() + 7 * DAY });
     return c.json({ url: `${config.origin}/signup#${token}` });
@@ -48,7 +49,7 @@ export function operatorRoutes(deps: Deps): Hono<Env> {
   app.get("/reports", operator, (c) => c.json({
     reports: db.query("SELECT r.id, r.reason, r.detail, r.state, r.created_at AS createdAt, r.package_id AS packageId, t.id AS orgId, t.name AS orgName FROM reports r JOIN tenants t ON t.id = r.tenant_id ORDER BY r.state DESC, r.created_at DESC LIMIT 200").all(),
   }));
-  app.post("/reports/:id", operator, async (c) => {
+  app.post("/reports/:id", recent, async (c) => {
     const { action } = await body(c, { action: oneOf("close", "revoke", "suspend") });
     const r = db.query("SELECT tenant_id, package_id FROM reports WHERE id = $id").get({ id: c.req.param("id") }) as { tenant_id: string; package_id: string } | null;
     if (!r) throw notFound();

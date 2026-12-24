@@ -46,7 +46,7 @@ CREATE TABLE passkeys (
   CHECK ((member_id IS NULL) <> (recipient_id IS NULL))
 );
 CREATE UNIQUE INDEX passkeys_member_credential ON passkeys (tenant_id, credential_id) WHERE member_id IS NOT NULL;
-CREATE UNIQUE INDEX passkeys_recipient_credential ON passkeys (tenant_id, credential_id) WHERE recipient_id IS NOT NULL;
+-- One recipient passkey may serve several addresses.
 CREATE INDEX passkeys_credential ON passkeys (credential_id);
 -- tenant_id has no foreign key: a new organization is stored only when its first passkey is verified.
 CREATE TABLE challenges (

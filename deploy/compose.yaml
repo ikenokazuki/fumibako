@@ -1,9 +1,12 @@
-# DOMAIN=files.example.com docker compose -f deploy/compose.yaml up -d
-# Needs ports 80 and 443 and a DNS record for the domain. Make the key first:
-#   mkdir -m 700 deploy/secrets
-#   head -c 32 /dev/urandom > deploy/secrets/master-key && chmod 444 deploy/secrets/master-key
+# Needs ports 80 and 443 and a DNS record for the domain. In this folder:
+#   mkdir -m 700 secrets
+#   head -c 32 /dev/urandom > secrets/master-key && chmod 444 secrets/master-key
+#   echo DOMAIN=files.example.com > .env
+#   docker compose up -d && docker compose logs fumibako
+name: fumibako
 services:
   fumibako:
+    container_name: fumibako
     image: ghcr.io/ikenokazuki/fumibako:0.1.0
     restart: unless-stopped
     read_only: true
@@ -13,13 +16,14 @@ services:
     mem_limit: 512m
     stop_grace_period: 15s
     environment:
-      ORIGIN: https://${DOMAIN:?set DOMAIN to your host name}
+      ORIGIN: https://${DOMAIN:?put DOMAIN=your host name into deploy/.env}
       TRUSTED_PROXIES: 172.30.77.2
       # SIGNUP: invite
       # ABUSE_CONTACT: abuse@example.com
     volumes:
       - data:/data
-      - ./secrets/master-key:/run/secrets/master-key:ro
+      # Fails if the key is missing, instead of putting an empty folder in its place.
+      - { type: bind, source: ./secrets/master-key, target: /run/secrets/master-key, read_only: true, bind: { create_host_path: false } }
     networks: [web]
   caddy:
     image: docker.io/library/caddy:2
@@ -36,7 +40,9 @@ services:
 networks:
   web:
     ipam:
-      config: [{ subnet: 172.30.77.0/24 }]
+      # Other containers get addresses from ip_range, so the proxy's fixed one stays free.
+      config: [{ subnet: 172.30.77.0/24, ip_range: 172.30.77.128/25 }]
 volumes:
   data:
+    name: fumibako-data
   caddy:

@@ -40,20 +40,35 @@ docker logs fumibako
 HTTPS の本番のサーバーには [deploy/compose.yaml](deploy/compose.yaml) を使います。
 
 ```bash
-DOMAIN=files.example.com docker compose -f deploy/compose.yaml up -d
-docker compose -f deploy/compose.yaml logs fumibako
+cd deploy
+mkdir -m 700 secrets
+head -c 32 /dev/urandom > secrets/master-key && chmod 444 secrets/master-key
+echo DOMAIN=files.example.com > .env
+docker compose up -d
+docker compose logs fumibako
 ```
 
 メール、シングルサインオン、S3、バックアップ、他の組織への提供は [Operations](docs/OPERATIONS.md) にあります。
 
-## コマンドから使う
+## コンテナを使わない
 
-`fumibako-cli.js` はリリースに付いています。Bun 1.5 以上か Node.js 22 以上で動きます。
+同じサーバーを npm のパッケージでも配っています。Node.js 22.13 以上か Bun 1.5 以上があれば動き、ほかのパッケージは入りません。
 
 ```bash
+npx fumibako serve
+```
+
+`http://localhost:3000` で始まり、データは `./fumibako-data` に置きます。Amazon EC2 のような仮想サーバーでは、HTTPS のプロキシの後ろでサービスとして動かし、ファイルはディスクか S3 に置きます。手順は [Operations](docs/OPERATIONS.md#without-containers) にあります。自分の Node.js のサーバーに組み込むときは、パッケージの `createFumibako()` を使います。
+
+記録は SQLite に置くので、**消えないディスクと、動き続ける 1 つのプロセス**が要ります。それがない Cloud Functions・Cloud Run・AWS Lambda などには、まだ対応していません。
+
+## コマンドから使う
+
+```bash
+npm install -g fumibako
 export FUMIBAKO_TOKEN=...        # 画面の「APIトークン」で作ります
-node fumibako-cli.js send report.csv --server https://files.example.com
-node fumibako-cli.js receive --dir ./in     # リンクを尋ねるので、鍵がシェルの履歴に残りません
+fumibako send report.csv --server https://files.example.com
+fumibako receive --dir ./in     # リンクを尋ねるので、鍵がシェルの履歴に残りません
 ```
 
 ## できないこと
@@ -73,7 +88,7 @@ node fumibako-cli.js receive --dir ./in     # リンクを尋ねるので、鍵�
 
 | | |
 | :-- | :-- |
-| ブラウザ | 最近の Chrome・Edge・Safari・Firefox と、PRF 拡張に対応したパスキーの保存先。対応していないときは、何かを作る前に画面で知らせます。 |
+| ブラウザ | 最近の Chrome・Edge・Safari・Firefox と、PRF 拡張に対応したパスキーの保存先。対応していないときは画面で知らせて止まります。ブラウザによっては、パスキーを保存した後に初めて分かります。そのパスキーは消してかまいません |
 | サーバー | Linux（amd64 か arm64）、Docker か Podman、メモリ 512 MB |
 | 上限 | 1 回に 1 GB・200 ファイル、期限は 30 日まで、宛先は一度に 20 人まで |
 

@@ -22,14 +22,14 @@ test("no route touches another organization's data by id", async () => {
   await a.call("POST", "/api/members/invites", { email: "i@example.com", role: "member" });
   await f.join(a, "m@example.com");
   const sent = await a.send({ links: [{}] });
-  const id = (sql: string) => (f.db.query(sql).get(a.tenantId) as { id: string }).id;
+  const id = (sql: string) => (f.db.query(sql).get({ t: a.tenantId }) as { id: string }).id;
   const ids: Record<string, string> = {
-    packages: sent.packageId, grantId: id("SELECT id FROM grants WHERE tenant_id = ? AND kind = 'link'"), members: id("SELECT id FROM members WHERE tenant_id = ? AND role = 'member'"),
-    invites: id("SELECT id FROM invites WHERE tenant_id = ? AND used_at IS NULL"), tokens: id("SELECT id FROM api_tokens WHERE tenant_id = ?"), keys: id("SELECT id FROM audit_keys WHERE tenant_id = ?"),
+    packages: sent.packageId, grantId: id("SELECT id FROM grants WHERE tenant_id = $t AND kind = 'link'"), members: id("SELECT id FROM members WHERE tenant_id = $t AND role = 'member'"),
+    invites: id("SELECT id FROM invites WHERE tenant_id = $t AND used_at IS NULL"), tokens: id("SELECT id FROM api_tokens WHERE tenant_id = $t"), keys: id("SELECT id FROM audit_keys WHERE tenant_id = $t"),
   };
   const box = toBase64Url(new Uint8Array(1193));
   const body = { links: [{ label: null, authHash: toBase64Url(new Uint8Array(32)), wrapped: toBase64Url(new Uint8Array(72)), senderWrapped: box }], enrolls: [], recipients: [], manifest: toBase64Url(new Uint8Array(50)), senderWrapped: box, audit: [] };
-  const snapshot = () => JSON.stringify(["packages", "grants", "members", "invites", "api_tokens", "audit_keys"].map((t) => f.db.query(`SELECT * FROM ${t} WHERE tenant_id = ?`).all(a.tenantId)));
+  const snapshot = () => JSON.stringify(["packages", "grants", "members", "invites", "api_tokens", "audit_keys"].map((t) => f.db.query(`SELECT * FROM ${t} WHERE tenant_id = $t`).all({ t: a.tenantId })));
   const before = snapshot();
   // These are open to receivers by design, or need the operator.
   const open = /^\/api\/(links|enroll|receive|downloads|operator)\//;

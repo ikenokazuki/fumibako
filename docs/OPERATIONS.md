@@ -15,7 +15,7 @@
 | `HOST`, `PORT`, `DATA_DIR` | Defaults in the image: `0.0.0.0`, `3000`, `/data` |
 | `NODE_EXTRA_CA_CERTS` | PEM file with your own certificate authority, for a private relay or identity provider |
 
-The server speaks plain HTTP and needs a proxy for HTTPS. The proxy must pass request bodies of 8 MiB and set `X-Forwarded-For`. Caddy does both by default; for nginx set `client_max_body_size 9m` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for`.
+The server speaks plain HTTP and needs a proxy for HTTPS. Files travel in parts of 8 MiB in both directions, so the proxy must pass bodies of that size, and time limits of a few minutes for one request do no harm. It must also set `X-Forwarded-For`. Caddy does both by default; for nginx set `client_max_body_size 9m` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for`.
 
 ## First start
 
@@ -23,20 +23,60 @@ While no organization exists, the log contains a setup link. It changes at every
 
 Then, in the web client: set up mail, invite a **second owner**, and send yourself a test file.
 
+## Without containers
+
+`npx fumibako serve` takes the same settings. Without `MASTER_KEY_FILE` it makes a key in `DATA_DIR` at the first start; on a real server, keep the key elsewhere, so that one backup does not contain both. It listens on `127.0.0.1` unless `HOST` says otherwise.
+
+On a virtual machine such as Amazon EC2, with a proxy like Caddy in front:
+
+```bash
+sudo npm install -g fumibako
+sudo useradd --system --home /var/lib/fumibako --create-home fumibako
+sudo install -d -m 755 /etc/fumibako
+head -c 32 /dev/urandom | sudo install -o fumibako -m 400 /dev/stdin /etc/fumibako/master-key
+```
+
+```ini
+# /etc/systemd/system/fumibako.service
+[Unit]
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=fumibako
+Environment=ORIGIN=https://files.example.com
+Environment=DATA_DIR=/var/lib/fumibako
+Environment=MASTER_KEY_FILE=/etc/fumibako/master-key
+Environment=TRUSTED_PROXIES=127.0.0.1
+ExecStart=/usr/bin/env fumibako serve
+Restart=always
+MemoryMax=512M
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/fumibako
+
+[Install]
+WantedBy=multi-user.target
+```
+
+The setup link is in `journalctl -u fumibako`. The commands for locked-out owners need the same settings: `sudo -u fumibako env ORIGIN=… DATA_DIR=… MASTER_KEY_FILE=… fumibako owner-invite <organization id> <address>`.
+
+Put `DATA_DIR` on a disk that outlives the machine, such as an EBS volume, and run one process for each `DATA_DIR`. Do not put it on a network file system or a mounted bucket: SQLite would lose data there. The files themselves can go to S3 with `BLOB_STORE=s3`; that needs access keys, because roles of the machine are not read yet.
+
 ## Mail
 
-Delivering to people needs mail. The operator sets a relay for the whole server under "Server"; each organization can use its own under "Mail".
+Delivering to people needs mail. The operator sets a relay for the whole server under "Server"; each organization can use its own under "Mail". An own relay that is off or untested stops that organization's mail; it does not fall back to the server's.
 
 1. Enter the relay. Only port 465 (TLS) and 587 (STARTTLS) are possible, and the certificate must be valid.
 2. Add the DNS records shown. Mail comes from `no-reply@` the sending domain and is signed with a DKIM key made on the server.
 3. Send a test and enter its number.
 
-Changing anything stops sending until a new test passes. The server sends codes, notices of deliveries and of openings, and abuse reports. It never sends first-time links, because they contain keys. A member can cause at most 200 mails a day. "Accepted by the relay" does not mean delivered: bounces go to the relay.
+Changing anything stops sending until a new test passes. The server sends codes, notices of deliveries and of first openings, and abuse reports. It never sends first-time links, because they contain keys. A member can cause at most 200 mails a day. "Accepted by the relay" does not mean delivered: bounces go to the relay.
 
 ## Lost passkeys
 
 - **A member:** an owner invites the same address again.
-- **A recipient:** the sender adds the address again, to an earlier delivery or a new one, and ticks "The recipient lost the passkey".
+- **A recipient:** the sender adds the address again, to an earlier delivery or a new one, and ticks "The recipient lost the passkey". The recipient then chooses "I lost that passkey".
 - **The only owner:**
 
   ```bash
@@ -61,6 +101,8 @@ docker run --rm -v fumibako-data:/data:ro -v "$PWD":/backup docker.io/library/bu
 docker start fumibako
 ```
 
+With the Quadlet unit, use `systemctl --user stop fumibako` and `start` instead, because systemd restarts a stopped container. Check that the archive contains `db/fumibako.sqlite`.
+
 Back up the master key separately. Without it, the relay password, the DKIM key and the single sign-on secret must be entered again; deliveries are not affected. With S3, back up the bucket according to your provider. To restore, unpack into an empty volume owned by `10001:10001`.
 
 Deleted deliveries live on in old backups, but only as ciphertext and wrapped keys. Links that were sent out would still open them if you restored such a backup.
@@ -79,12 +121,16 @@ For billing, read the figures of a month with the token:
 curl -H "Authorization: Bearer $TOKEN" "https://files.example.com/api/operator/orgs?month=2027-01"
 ```
 
+Organizations that nobody approved (`open`) start with 5 GiB of storage, 50 GiB of transfer and 500 mails a month and 20 members. Invited ones start without limits. Both can be changed for each organization.
+
+An organization's own relay could send endless answers, and the mail library reads them all. Keep the memory limit and the automatic restart from [deploy/](../deploy/) when strangers may enter a relay.
+
 Transfer counts downloads, including those that were cancelled. Before you offer this as a service, check which rules apply to you, such as telecommunications and data protection law, and tell customers what [the threat model](THREAT_MODEL.md) says about operators.
 
 ## Checking the delivered program
 
 ```bash
-node fumibako-cli.js verify-assets https://files.example.com \
+npx fumibako verify-assets https://files.example.com \
   --checksums https://github.com/ikenokazuki/fumibako/releases/download/v0.1.0/web-assets.sha256
 ```
 

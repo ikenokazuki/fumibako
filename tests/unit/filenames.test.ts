@@ -17,4 +17,6 @@ test("long names keep their extension and never split a character", () => {
 test("repeated names are numbered", () => {
   expect(safeNames(["a.txt", "A.txt", "x/a.txt", "a (2).txt", "b", "b"])).toEqual(["a.txt", "A (2).txt", "a (3).txt", "a (2) (2).txt", "b", "b (2)"]);
   expect(safeNames(["a.txt"], ["A.TXT"])).toEqual(["a (2).txt"]);
+  // macOS may list a name with its accents as separate characters.
+  expect(safeNames(["データ.txt"], ["データ.txt".normalize("NFD")])).toEqual(["データ (2).txt"]);
 });

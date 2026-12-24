@@ -77,7 +77,15 @@ export function Login() {
   const { busy, error, run } = useAction();
   const sso = query.get("sso");
   const org = () => slug.trim().toLowerCase();
-  if (me) return <Navigate to="/send" replace />;
+  // An owner who tried the provider from the settings comes back here signed in.
+  if (me) {
+    return !sso ? <Navigate to="/send" replace /> : (
+      <Page title={t("nav.sso")} narrow>
+        {sso === "ok" ? <p role="status" className="ok">{t("sso.works")}</p> : <Alert>{t(sso === "unverified" ? "login.sso.unverified" : "login.sso.failed")}</Alert>}
+        <Link to="/sso">{t("back")}</Link>
+      </Page>
+    );
+  }
   return (
     <Page title={t("login.title")} narrow>
       <Loaded from={status}>{(s) => s.setupNeeded ? <p>{t("login.setupNeeded")}</p> : (

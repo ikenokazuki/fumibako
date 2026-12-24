@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { fromBase64Url, toBase64Url } from "../../../shared/bytes.ts";
 import type { SentTargets } from "../../../shared/client/send.ts";
-import { deriveIdentity } from "../../../shared/identity.ts";
+import { deriveEnrollBoxKey, deriveIdentity } from "../../../shared/identity.ts";
+import { openEnrollKey } from "../../../shared/link.ts";
 import { openManifest, type Manifest } from "../../../shared/manifest.ts";
 import { unwrapWith } from "../../../shared/wrap.ts";
 import { Alert, Check, Confirm, CopyBox, Form, Loaded, Page, useAction, useData } from "../components.tsx";
@@ -65,13 +66,17 @@ export function PackageDetail() {
   const { prepare, dialog } = useTargets();
 
   const unlockWith = (d: Detail) => unlock.run(async () => {
-    const mine = deriveIdentity(await secret(), "member", me!.org.id);
+    const prf = await secret();
+    const mine = deriveIdentity(prf, "member", me!.org.id);
+    const boxKey = deriveEnrollBoxKey(prf, me!.org.id);
     const packageId = fromBase64Url(d.id);
     const own = (wrapped: string) => unwrapWith(mine.secretKey, mine.publicKey, fromBase64Url(wrapped), { purpose: "sender", packageId });
     const packageKey = own(d.senderWrapped!);
     setOpen({
       packageKey, publicKey: mine.publicKey, manifest: openManifest(packageKey, packageId, fromBase64Url(d.manifest!)),
-      links: Object.fromEntries(d.grants.filter((g) => g.senderWrapped).map((g) => [g.id, `${location.origin}/${g.kind === "enroll" ? "e" : "l"}/${g.id}#${toBase64Url(own(g.senderWrapped!))}`])),
+      links: Object.fromEntries(d.grants.filter((g) => g.senderWrapped).map((g) => [g.id, g.kind === "enroll"
+        ? `${location.origin}/e/${g.id}#${toBase64Url(openEnrollKey(boxKey, fromBase64Url(g.senderWrapped!), packageId, g.email!))}`
+        : `${location.origin}/l/${g.id}#${toBase64Url(own(g.senderWrapped!))}`])),
     });
   });
 

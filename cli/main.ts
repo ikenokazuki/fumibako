@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// Command line client. Runs with Bun 1.5+ or Node.js 22+.
+// The command of the npm package: client and server. Runs with Bun 1.5+ or Node.js 22+.
 import { createHash } from "node:crypto";
 import { openAsBlob } from "node:fs";
 import { mkdir, open, readdir, readFile, rename, stat, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { createInterface } from "node:readline/promises";
+import { createInterface, type Interface } from "node:readline/promises";
+import { Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { fromBase64Url } from "../shared/bytes.ts";
 import { Api, ApiError } from "../shared/client/api.ts";
@@ -15,6 +17,12 @@ import { safeNames } from "../shared/filenames.ts";
 import { confirmationNumber } from "../shared/identity.ts";
 
 const USAGE = `Usage:
+  fumibako serve
+      Runs a server. Settings come from the environment: ORIGIN, DATA_DIR, MASTER_KEY_FILE, HOST, PORT and others.
+      Without them it listens on http://localhost:3000 and keeps its data in ./fumibako-data.
+  fumibako owner-invite <organization> <address>
+  fumibako disable-sso <organization>
+      For the person who runs the server, with the same settings: a new way in for a locked-out owner.
   fumibako receive [link] [--dir <folder>]
       Saves the files of a link. Without an argument the link is read from standard input,
       which keeps the key out of the shell history.
@@ -41,26 +49,41 @@ const TEXT: Record<string, string> = {
   NETWORK_ERROR: "Cannot reach the server.",
   PACKAGE_TOO_LARGE: "The files are larger than 1 GB in total.",
 };
+/** In the npm package the web client lies beside the program. */
+const webDir = fileURLToPath(new URL("public", import.meta.url));
 class Stop extends Error {}
 const say = (s: string) => process.stderr.write(`${s}\n`);
 
-async function firstLine(prompt: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: false });
-  if (process.stdin.isTTY) process.stderr.write(prompt);
-  for await (const line of rl) {
-    rl.close();
-    return line.trim();
+let piped: Interface | undefined;
+let lines: AsyncIterator<string> | undefined;
+/** One reader for all questions: a second one would miss what the first already took from a pipe. */
+async function ask(question: string, hidden = false): Promise<string> {
+  if (!process.stdin.isTTY) {
+    piped ??= createInterface({ input: process.stdin, terminal: false });
+    lines ??= piped[Symbol.asyncIterator]();
+    const r = await lines.next();
+    return r.done ? "" : r.value.trim();
   }
-  return "";
+  process.stderr.write(question);
+  const rl = createInterface({ input: process.stdin, output: hidden ? new Writable({ write: (_c, _e, done) => done() }) : process.stderr, terminal: true });
+  const answer = await rl.question("");
+  rl.close();
+  if (hidden) say("");
+  return answer.trim();
+}
+function whole(name: string, value: string, max: number): number {
+  const n = Number(value);
+  if (!/^\d+$/.test(value) || n < 1 || n > max) throw new Stop(`${name} must be a whole number from 1 to ${max}`);
+  return n;
 }
 
 async function receive(link: string | undefined, dir: string): Promise<void> {
-  const l = parseLink(link ?? (await firstLine("Link: ")));
+  const l = parseLink(link ?? (await ask("Link: ")));
   if (l.kind === "e") throw new Stop("This link registers a passkey, so it has to be opened in a browser.");
   const api = new Api(l.origin);
   const info = await api.json<LinkInfo>("GET", `/links/${l.grantId}`);
   say(`From ${info.senderName} (${info.orgName})`);
-  const passphrase = info.salt ? (process.env["FUMIBAKO_PASSPHRASE"] ?? (await firstLine("Passphrase: "))) : undefined;
+  const passphrase = info.salt ? (process.env["FUMIBAKO_PASSPHRASE"] ?? (await ask("Passphrase: ", true))) : undefined;
   const p = await openLink(api, l.grantId, l.linkKey, info, passphrase);
   if (p.manifest.message) say(`\n${p.manifest.message.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, "")}\n`);
   await mkdir(dir, { recursive: true });
@@ -94,6 +117,8 @@ async function send(paths: string[], o: { server?: string; days: string; message
   const url = URL.parse(o.server ?? "");
   if (!url || paths.length === 0) throw new Stop(USAGE);
   if (url.protocol !== "https:" && url.hostname !== "localhost") throw new Stop("--server must start with https://");
+  const expiresInDays = whole("--days", o.days, 30);
+  const maxOpens = o.maxOpens === undefined ? null : whole("--max-opens", o.maxOpens, 1000);
   const t = parseCliToken(process.env["FUMIBAKO_TOKEN"] ?? "");
   const files = await Promise.all(paths.map(source));
   const api = new Api(url.origin, undefined, { authorization: `Bearer ${t.token}` });
@@ -104,8 +129,8 @@ async function send(paths: string[], o: { server?: string; days: string; message
   const unknown = ctx.auditKeys.map((k) => ({ owner: k.owner, number: confirmationNumber(fromBase64Url(k.publicKey)) })).filter((k) => !accepted.includes(k.number.replace(/\s/g, "")));
   if (unknown.length) throw new Stop(`This organization uses audit keys. Check these numbers with the auditors, then repeat with:\n${unknown.map((k) => `  --audit "${k.number}"   (${k.owner})`).join("\n")}`);
   const r = await sendPackage(api, ctx, {
-    files, message: o.message, expiresInDays: Number(o.days), notify: false, senderPublicKey, enrolls: [], recipients: [],
-    links: [{ passphrase: process.env["FUMIBAKO_PASSPHRASE"] || null, maxOpens: o.maxOpens ? Number(o.maxOpens) : null }],
+    files, message: o.message, expiresInDays, notify: false, senderPublicKey, enrolls: [], recipients: [],
+    links: [{ passphrase: process.env["FUMIBAKO_PASSPHRASE"] || null, maxOpens }],
   });
   console.log(r.links[0]!.url);
 }
@@ -139,12 +164,16 @@ try {
     },
   });
   if (v.help) console.log(USAGE);
+  else if (command === "serve" && rest.length === 0) await (await import("../src/node.ts")).serveOnNode(process.env, webDir);
+  else if (command === "owner-invite" || command === "disable-sso") console.log((await import("../src/node.ts")).admin(process.env, webDir, [command, ...rest]));
   else if (command === "receive" && rest.length <= 1) await receive(rest[0], v.dir);
-  else if (command === "send") await send(rest, { ...(v.server ? { server: v.server } : {}), days: v.days, message: v.message, ...(v["max-opens"] ? { maxOpens: v["max-opens"] } : {}), audit: v.audit });
+  else if (command === "send") await send(rest, { ...(v.server ? { server: v.server } : {}), days: v.days, message: v.message, ...(v["max-opens"] !== undefined ? { maxOpens: v["max-opens"] } : {}), audit: v.audit });
   else if (command === "verify-assets" && rest.length === 1) await verifyAssets(rest[0]!, v.checksums);
   else throw new Stop(USAGE);
 } catch (e) {
   const code = e instanceof ApiError ? e.code : (e as Error).message;
   say(e instanceof Stop ? e.message : (TEXT[code] ?? `Failed: ${code}`));
   process.exitCode = 1;
+} finally {
+  piped?.close();
 }

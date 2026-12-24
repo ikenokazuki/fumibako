@@ -74,10 +74,18 @@ test("set up, send with a link, open in another browser, revoke", async ({ brows
   await button(owner, "パスキーを作って始める").click();
   await expect(owner.getByRole("heading", { name: "ファイルを送る" })).toBeVisible();
 
-  await owner.getByLabel(CHOOSE).setInputFiles(files);
+  // One file through the picker, the other dropped on a part of the page that is no drop area.
+  await owner.getByLabel(CHOOSE).setInputFiles(files[0]!);
+  await owner.getByRole("banner").evaluate((el, name) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([], name, { type: "text/plain" }));
+    for (const type of ["dragenter", "dragover", "drop"]) el.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }));
+  }, files[1]!.name);
+  await expect(owner.getByRole("list", { name: "選んだファイル" }).getByRole("listitem")).toHaveCount(2);
+  await owner.getByText("そのほかの設定").click();
   await owner.getByLabel("メッセージ（任意）").fill("ご確認ください");
-  await owner.getByText("リンクの設定").click();
-  await owner.getByLabel("合言葉").fill("ひみつの合言葉");
+  await owner.getByLabel("合言葉でも守る").check();
+  await owner.getByLabel("合言葉", { exact: true }).fill("ひみつの合言葉");
   await button(owner, "暗号化して送る").click();
   const url = keep(await owner.getByLabel(LINK).inputValue());
 

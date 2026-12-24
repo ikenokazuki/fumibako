@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { Database } from "../db/sqlite.ts";
 import type { Config } from "../config.ts";
 import { AppError } from "../errors.ts";
 import { newId } from "../ids.ts";
@@ -40,9 +40,10 @@ export class Mailer {
     db.query("UPDATE mail_deliveries SET status = 'unknown' WHERE status = 'sending'").run();
   }
 
-  /** The organization's own relay if it is on, else the server's. */
+  /** The organization's own relay, else the server's. An own relay that is off or untested does not fall back: mail would leave another way than its owners chose. */
   settingsFor(tenantId: string): MailRow | null {
-    return [mailRow(this.db, tenantId), mailRow(this.db, SERVER)].find((r) => r?.enabled) ?? null;
+    const row = mailRow(this.db, tenantId) ?? mailRow(this.db, SERVER);
+    return row?.enabled ? row : null;
   }
   enabled = (tenantId: string): boolean => this.settingsFor(tenantId) !== null;
 

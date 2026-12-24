@@ -6,3 +6,5 @@ export const MAX_DAYS = 30;
 export const MAX_RECIPIENTS = 20;
 export const MAX_AUDIT_KEYS = 3;
 export const DAY = 24 * 3600_000;
+/** The largest request: one part. */
+export const MAX_BODY = PART_SIZE + 1024;
