@@ -109,6 +109,19 @@ describe("first delivery", () => {
   });
 });
 
+test("a delivery opens only with the passkey of the person it was sent to", async () => {
+  const { client: bob } = await enrolled();
+  const { client: dave } = await enrolled(o, "dave@example.net");
+  const t = await judge(o);
+  if (t.state !== "trusted") throw new Error(t.state);
+  const { packageId } = await o.send({ recipients: [t] });
+  expect(await code(openAgain(dave, packageId))).toBe("NOT_FOR_YOU");
+  const stranger = f.client();
+  await stranger.passkeys.create({ challenge: "AAAA" });
+  expect(await code(openAgain(stranger, packageId))).toBe("PASSKEY_UNKNOWN");
+  expect(await text(bob, await openAgain(bob, packageId))).toBe("hello");
+});
+
 describe("a second first-time link for someone who is registered", () => {
   test("does not touch earlier deliveries unless the person says the passkey is lost", async () => {
     const { client: bob } = await enrolled();
