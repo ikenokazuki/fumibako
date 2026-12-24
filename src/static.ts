@@ -19,7 +19,7 @@ export function serveWeb(dir: string): MiddlewareHandler {
   return async (c, next) => {
     if (c.req.path.startsWith("/api/") || (c.req.method !== "GET" && c.req.method !== "HEAD")) return next();
     const asset = c.req.path.startsWith("/assets/");
-    const f = files.get(asset ? c.req.path : "/index.html");
+    const f = files.get(c.req.path) ?? (asset ? undefined : files.get("/index.html"));
     if (!f) return c.text("Not found", 404);
     const zip = (c.req.header("accept-encoding") ?? "").includes("gzip");
     return c.body(zip ? f.gzip : f.plain, 200, {

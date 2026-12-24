@@ -4,7 +4,7 @@
 
 Fumibako is a self-hosted, end-to-end encrypted file delivery server. Files are encrypted in the sender's browser and decrypted in the recipient's. People prove who they are with passkeys, so there is no ZIP password to email separately, no account form to fill in, and nothing to forget.
 
-[日本語](README.ja.md) · [Security model](docs/THREAT_MODEL.md) · [File format](docs/FORMAT.md) · [Operations](docs/OPERATIONS.md)
+[日本語](README.ja.md) · [How it works](docs/HOW_IT_WORKS.md) · [Security model](docs/THREAT_MODEL.md) · [File format](docs/FORMAT.md) · [Operations](docs/OPERATIONS.md)
 
 <p><img src="docs/images/send.png" width="49%" alt="Send page with a drop area for files"> <img src="docs/images/receive.png" width="49%" alt="Opened delivery with a message and two files"></p>
 
@@ -84,7 +84,7 @@ We would rather tell you here than have you find out later.
 - **The server sees who, when and how much**: addresses, times and sizes, but not names or contents.
 - **It has not been audited** by an outside party, nor has the post-quantum library it uses. X-Wing is still an IETF draft.
 
-The [threat model](docs/THREAT_MODEL.md) has the details.
+[How it works](docs/HOW_IT_WORKS.md) explains the design, and the [threat model](docs/THREAT_MODEL.md) has the details. Every server shows these pages too: follow the link at the bottom of any page.
 
 ## Requirements
 

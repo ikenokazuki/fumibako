@@ -87,9 +87,9 @@ export function Check({ label, hint, ...input }: { label: ReactNode; hint?: Reac
   );
 }
 
-export function Form({ onSubmit, children }: { onSubmit: (data: (name: string) => string) => unknown; children: ReactNode }) {
+export function Form({ onSubmit, onChange, children }: { onSubmit: (data: (name: string) => string) => unknown; onChange?: () => void; children: ReactNode }) {
   return (
-    <form onSubmit={(e: FormEvent<HTMLFormElement>) => {
+    <form onChange={onChange} onSubmit={(e: FormEvent<HTMLFormElement>) => {
       e.preventDefault();
       const d = new FormData(e.currentTarget);
       void onSubmit((name) => String(d.get(name) ?? "").trim());

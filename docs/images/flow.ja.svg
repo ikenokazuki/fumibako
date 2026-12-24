@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 300" width="820" height="300" font-family="system-ui, Hiragino Sans, Noto Sans JP, Yu Gothic UI, sans-serif">
+<rect width="820" height="300" rx="14" fill="#ffffff"/>
+<rect x="20" y="30" width="210" height="130" rx="12" fill="#f8ece8" stroke="#7a2e1f" stroke-width="2"/>
+<text x="125" y="66" text-anchor="middle" font-size="17" font-weight="700" fill="#1f1d1a">送る人のブラウザ</text>
+<text x="125" y="102" text-anchor="middle" font-size="16" fill="#1f1d1a">ファイル・名前・</text>
+<text x="125" y="128" text-anchor="middle" font-size="16" fill="#1f1d1a">メッセージを暗号化</text>
+<rect x="305" y="30" width="210" height="130" rx="12" fill="#f1efea" stroke="#8d867b" stroke-width="2"/>
+<text x="410" y="66" text-anchor="middle" font-size="17" font-weight="700" fill="#1f1d1a">サーバー</text>
+<text x="410" y="102" text-anchor="middle" font-size="16" fill="#1f1d1a">暗号文と</text>
+<text x="410" y="128" text-anchor="middle" font-size="16" fill="#1f1d1a">包まれた鍵だけ</text>
+<rect x="590" y="30" width="210" height="130" rx="12" fill="#f8ece8" stroke="#7a2e1f" stroke-width="2"/>
+<text x="695" y="66" text-anchor="middle" font-size="17" font-weight="700" fill="#1f1d1a">受け取る人のブラウザ</text>
+<text x="695" y="102" text-anchor="middle" font-size="16" fill="#1f1d1a">復号して</text>
+<text x="695" y="128" text-anchor="middle" font-size="16" fill="#1f1d1a">改ざんを確かめる</text>
+<path d="M236 95H294" stroke="#5f5a52" stroke-width="2.5" fill="none"/><path d="M288 88L299 95L288 102Z" fill="#5f5a52"/>
+<text x="267" y="82" text-anchor="middle" font-size="14" fill="#1f1d1a">暗号文</text>
+<path d="M521 95H579" stroke="#5f5a52" stroke-width="2.5" fill="none"/><path d="M573 88L584 95L573 102Z" fill="#5f5a52"/>
+<text x="552" y="82" text-anchor="middle" font-size="14" fill="#1f1d1a">暗号文</text>
+<path d="M125 160V205H695V172" stroke="#7a2e1f" stroke-width="2.5" stroke-dasharray="7 5" fill="none"/><path d="M688 176L695 163L702 176Z" fill="#7a2e1f"/>
+<text x="410" y="236" text-anchor="middle" font-size="16" fill="#7a2e1f">鍵はサーバーを通りません。リンクの # の後ろに入っているか、</text>
+<text x="410" y="262" text-anchor="middle" font-size="16" fill="#7a2e1f">受け取る人のパスキーから作ります。</text>
+</svg>

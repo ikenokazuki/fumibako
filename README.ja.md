@@ -4,7 +4,7 @@
 
 Fumibako は、自分のサーバーで動かす、エンドツーエンド暗号化のファイル送信サービスです。ファイルは送る人のブラウザで暗号化し、受け取る人のブラウザで復号します。本人の確認にはパスキーを使うので、ZIP のパスワードを別のメールで送る必要も、相手にアカウントを作ってもらう必要もありません。
 
-[English](README.md) · [守れるもの・守れないもの](docs/THREAT_MODEL.md) · [暗号の形式](docs/FORMAT.md) · [運用](docs/OPERATIONS.md)（いずれも英語）
+[English](README.md) · [仕組み](docs/HOW_IT_WORKS.ja.md) · [守れるもの・守れないもの](docs/THREAT_MODEL.ja.md) · [暗号の形式](docs/FORMAT.ja.md) · [運用（英語）](docs/OPERATIONS.md)
 
 <p><img src="docs/images/send.png" width="49%" alt="ファイルを置いて送る画面"> <img src="docs/images/receive.png" width="49%" alt="届いたファイルを開いた画面"></p>
 
@@ -84,7 +84,7 @@ fumibako receive --dir ./in     # リンクを尋ねるので、鍵がシェル�
 - **誰が、いつ、どれだけ送ったかはサーバーに見えます。** 見えるのはアドレス、日時、大きさです。ファイル名と中身は見えません。
 - **外部の監査は受けていません。** 使っている耐量子暗号のライブラリも同じです。X-Wing は IETF の草案の段階です。
 
-詳しくは [THREAT_MODEL](docs/THREAT_MODEL.md) を見てください。
+設計は[仕組み](docs/HOW_IT_WORKS.ja.md)、詳しくは[安全性の考え方](docs/THREAT_MODEL.ja.md)を見てください。どのサーバーでも、画面の下のリンクから同じ内容を読めます。
 
 ## 必要なもの
 

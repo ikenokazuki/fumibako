@@ -44,4 +44,5 @@ With Podman, add `E2E_CONTAINER_CLI=podman E2E_IMAGE=localhost/fumibako:e2e`. Fo
 - Every query on an organization's data goes through `Scope`, which requires the organization's id.
 - The server must never receive a file key, a link key, a passphrase or a PRF output. The browser walkthrough searches all traffic, logs, mail and storage for them.
 - Changes to the format, or to what the server learns, need a record in `docs/decisions/` first.
+- `docs/*.ja.md` are translations of the pages next to them; change both. The build turns them into the pages at `/docs/`.
 - Report security problems privately, as described in [SECURITY.md](SECURITY.md).

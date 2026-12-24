@@ -59,17 +59,20 @@ export function MailForm({ base }: { base: "/mail" | "/operator/mail" }) {
   const save = useAction();
   const test = useAction();
   const [result, setResult] = useState<{ ok: boolean; response: string } | null>(null);
+  // The test uses what is saved, not what is typed.
+  const [unsaved, setUnsaved] = useState(false);
   return (
     <Loaded from={data}>{({ settings: s, fallback }) => (
       <>
         <p>{t(s?.enabled ? "mail.on" : fallback && !s ? "mail.fallback" : "mail.off")}</p>
-        <Form key={JSON.stringify(s)} onSubmit={(d) => save.run(async () => {
+        <Form key={JSON.stringify(s)} onChange={() => setUnsaved(true)} onSubmit={(d) => save.run(async () => {
           const password = d("password");
           await confirmed(() => api.json("PUT", base, {
             host: d("host"), port: Number(d("port")), username: d("username") || null, domain: d("domain"), spfInclude: d("spf") || null,
             ...(password ? { password } : d("username") ? {} : { password: null }),
           }));
           setResult(null);
+          setUnsaved(false);
           await data.reload();
         })}>
           <Field label={t("mail.host")} name="host" required defaultValue={s?.host} spellCheck={false} />
@@ -89,13 +92,14 @@ export function MailForm({ base }: { base: "/mail" | "/operator/mail" }) {
             {!s.enabled ? (
               <>
                 <h2>{t("mail.start")}</h2>
-                {!s.tested && <><button type="button" className="secondary" disabled={test.busy} onClick={() => test.run(async () => setResult(await api.json("POST", `${base}/test`, {})))}>{t("mail.test")}</button>
+                {unsaved && <p role="status">{t("mail.unsaved")}</p>}
+                {!s.tested && <><button type="button" className="secondary" disabled={test.busy || unsaved} onClick={() => test.run(async () => setResult(await api.json("POST", `${base}/test`, {})))}>{t("mail.test")}</button>
                   {result && <p role="status">{result.ok ? t("mail.test.sent") : `${t("mail.test.failed")} ${result.response}`}</p>}</>}
                 <Form onSubmit={(d) => test.run(async () => { await confirmed(() => api.json("POST", `${base}/enable`, { enabled: true, code: d("code") || null, consent: d("consent") ? "yes" : null })); await data.reload(); })}>
                   {!s.tested && <Field label={t("mail.test.code")} name="code" required pattern="\d{6}" inputMode="numeric" autoComplete="off" />}
                   <Check name="consent" required label={t("mail.consent")} />
                   <Alert error={test.error} />
-                  <button disabled={test.busy}>{t("mail.start")}</button>
+                  <button disabled={test.busy || unsaved}>{t("mail.start")}</button>
                 </Form>
               </>
             ) : <button type="button" className="secondary" disabled={test.busy} onClick={() => test.run(async () => { await confirmed(() => api.json("POST", `${base}/enable`, { enabled: false })); await data.reload(); })}>{t("mail.stop")}</button>}

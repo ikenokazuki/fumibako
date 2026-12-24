@@ -39,4 +39,6 @@ one process (src/) ── SQLite (/data/db) ── disk (/data/blobs) or S3
 
 The server uses only what Bun and Node.js share (`node:sqlite`, `fetch`, web streams). `src/server.ts` is the listener for the container and `src/node.ts` the one for the npm package; `src/instance.ts` is everything they have in common.
 
+The pages of `docs/` are rendered into the web client at build time, so every server explains its own design at `/docs/HOW_IT_WORKS.html`.
+
 Bun bundles the web client and compiles the server to machine code (`bun build --compile --aot`). The option is experimental, so the Bun version is pinned, and `COMPILE_FLAGS="--compile --bytecode"` builds the same program with the normal engine. See [ADR-0002](decisions/ADR-0002-compiled-server.md).

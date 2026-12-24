@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { buildDocs } from "./build-docs.ts";
 
 const root = join(import.meta.dir, "..");
 const out = join(root, "dist/public");
@@ -36,7 +37,8 @@ await Bun.write(join(out, "index.html"), `<!doctype html>
 </body>
 </html>
 `);
-const files = ["index.html", ...readdirSync(assets).sort().map((f) => `assets/${f}`)];
+await buildDocs(join(root, "docs"), join(out, "docs"), css);
+const files = (readdirSync(out, { recursive: true }) as string[]).filter((f) => /\.\w+$/.test(f)).sort();
 for (const f of files) console.log(f, Bun.file(join(out, f)).size);
 // Published with each release, so anyone can compare what a server delivers.
 await Bun.write(join(root, "dist/web-assets.sha256"), files.map((f) => `${createHash("sha256").update(readFileSync(join(out, f))).digest("hex")}  ${f}\n`).join(""));

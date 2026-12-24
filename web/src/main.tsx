@@ -46,7 +46,7 @@ function Shell() {
         </div>
       </header>
       <main id="main" ref={main} tabIndex={-1}><Alert error={out.error} /><Outlet /></main>
-      <footer>{t("footer")}</footer>
+      <footer>{t("footer")} <a href={`/docs/HOW_IT_WORKS${lang === "ja" ? ".ja" : ""}.html`} target="_blank" rel="noreferrer">{t("footer.docs")}</a></footer>
     </>
   );
 }

@@ -8,6 +8,7 @@ RUN bun install --frozen-lockfile --ignore-scripts
 COPY shared/ shared/
 COPY src/ src/
 COPY web/ web/
+COPY docs/ docs/
 RUN bun run build:web \
  && bun build ${COMPILE_FLAGS} --outfile=/out/app/fumibako src/main.ts \
  && mv dist/public /out/app/public && mv dist/web-assets.sha256 /out/app/ \
