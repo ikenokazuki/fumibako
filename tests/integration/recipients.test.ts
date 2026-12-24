@@ -172,7 +172,7 @@ describe("audit", () => {
     await o.call("POST", "/api/audit/keys", { publicKey: toBase64Url(o.identity("audit").publicKey) });
     const { sendPackage } = await import("../../shared/client/send.ts");
     const ctx = { ...(await o.api().json<SendContext>("GET", "/packages/context")), auditKeys: [] };
-    expect(await code(sendPackage(o.api(), ctx, { files: [file("a", "a")], message: "", expiresInDays: 1, notify: false, links: [{}], enrolls: [], recipients: [] }, []))).not.toBe("OK");
+    expect(await code(sendPackage(o.api(), ctx, { files: [file("a", "a")], message: "", expiresInDays: 1, notify: false, links: [{}], enrolls: [], recipients: [], senderPublicKey: o.identity().publicKey }, []))).not.toBe("OK");
   });
   test("removing the last key turns auditing off", async () => {
     await o.call("POST", "/api/audit/keys", { publicKey: toBase64Url(o.identity("audit").publicKey) });

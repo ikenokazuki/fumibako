@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { AppError } from "../errors.ts";
+import { serveWeb } from "../static.ts";
 import type { Deps, Env } from "./context.ts";
 import { auditRoutes } from "./routes/audit.ts";
 import { authRoutes } from "./routes/auth.ts";
@@ -29,6 +30,7 @@ export function createApp(deps: Deps): Hono<Env> {
     if (deps.config.secureCookies) c.header("Strict-Transport-Security", "max-age=31536000");
     if (c.req.path.startsWith("/api/")) c.header("Cache-Control", "no-store");
   });
+  if (deps.config.webDir) app.use("*", serveWeb(deps.config.webDir));
   // Browsers send Origin with every non-GET fetch. The command line client sends none and carries no cookie.
   app.use("/api/*", async (c, next) => {
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {

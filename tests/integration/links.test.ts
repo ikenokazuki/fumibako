@@ -130,7 +130,7 @@ describe("uploads", () => {
     });
     const { sendPackage } = await import("../../shared/client/send.ts");
     const ctx = await api.json<any>("GET", "/packages/context");
-    const req = { files: [file("a", "x")], message: "", expiresInDays: 1, notify: false, links: [{}], enrolls: [], recipients: [] };
+    const req = { files: [file("a", "x")], message: "", expiresInDays: 1, notify: false, links: [{}], enrolls: [], recipients: [], senderPublicKey: o.identity().publicKey };
     expect((await sendPackage(flaky, ctx, req, [1, 1, 1])).links.length).toBe(1);
     failures = 9;
     expect(await code(sendPackage(flaky, ctx, req, [1, 1, 1]))).toBe("NETWORK_ERROR");

@@ -7,7 +7,8 @@
   "type": "module",
   "packageManager": "bun@1.5.0",
   "scripts": {
-    "dev:app": "bun run src/main.ts",
+    "dev:app": "bun run build:web && WEB_DIR=dist/public bun run src/main.ts",
+    "build:web": "bun run src/build-web.ts",
     "test": "NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost bun test --parallel=4 --timeout 30000 tests/",
     "typecheck": "tsc --noEmit",
     "check:licenses": "bun run scripts/check-licenses.ts"

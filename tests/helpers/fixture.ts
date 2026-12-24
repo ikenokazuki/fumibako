@@ -19,7 +19,7 @@ export const ORIGIN = "http://localhost:3000";
 
 export function testConfig(over: Partial<Config> = {}): Config {
   return {
-    origin: ORIGIN, rpId: "localhost", secureCookies: false, host: "127.0.0.1", port: 0, dataDir: "", masterKey: new Uint8Array(32).fill(9),
+    origin: ORIGIN, rpId: "localhost", secureCookies: false, host: "127.0.0.1", port: 0, dataDir: "", webDir: null, masterKey: new Uint8Array(32).fill(9),
     signup: "closed", abuseContact: null, trustedProxies: [], operatorToken: null, blob: { kind: "disk" }, ...over,
   };
 }
@@ -75,7 +75,7 @@ export class Client {
   async send(r: Partial<SendRequest> = {}) {
     const api = this.api();
     return sendPackage(api, await api.json<SendContext>("GET", "/packages/context"), {
-      files: [file("a.txt", "hello")], message: "", expiresInDays: 7, notify: false, links: [], enrolls: [], recipients: [], ...r,
+      files: [file("a.txt", "hello")], message: "", expiresInDays: 7, notify: false, links: [], enrolls: [], recipients: [], senderPublicKey: this.identity().publicKey, ...r,
     }, []);
   }
 

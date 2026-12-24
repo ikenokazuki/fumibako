@@ -16,6 +16,8 @@ export interface Config {
   host: string;
   port: number;
   dataDir: string;
+  /** The built web client; null runs the API alone. */
+  webDir: string | null;
   /** Encrypts the few secrets the server must keep (SMTP password, DKIM key, OIDC client secret). Never file keys. */
   masterKey: Uint8Array;
   signup: SignupMode;
@@ -65,6 +67,7 @@ export function loadConfig(env: Env): Config {
     host: env["HOST"] ?? "0.0.0.0",
     port,
     dataDir: env["DATA_DIR"] ?? "/data",
+    webDir: env["WEB_DIR"] ?? null,
     masterKey: loadMasterKey(required(env, "MASTER_KEY_FILE")),
     signup,
     abuseContact,

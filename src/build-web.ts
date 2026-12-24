@@ -1,0 +1,42 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
+const root = join(import.meta.dir, "..");
+const out = join(root, "dist/public");
+const assets = join(out, "assets");
+rmSync(out, { recursive: true, force: true });
+mkdirSync(assets, { recursive: true });
+
+async function build(entry: string, define: Record<string, string> = {}): Promise<string> {
+  const r = await Bun.build({
+    entrypoints: [join(root, "web/src", entry)], outdir: assets, target: "browser", minify: true, naming: "[name]-[hash].[ext]", define: { "process.env.NODE_ENV": '"production"', ...define },
+  });
+  if (!r.success) throw new AggregateError(r.logs, `Building ${entry} failed`);
+  return `/assets/${r.outputs[0]!.path.split("/").pop()}`;
+}
+const worker = await build("worker.ts");
+const main = await build("main.tsx", { WORKER_URL: JSON.stringify(worker) });
+const css = await build("styles/app.css");
+await Bun.write(join(assets, "favicon.svg"), Bun.file(join(root, "web/src/favicon.svg")));
+await Bun.write(join(out, "index.html"), `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Fumibako</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="${css}">
+</head>
+<body>
+<div id="root"><noscript>Fumibako decrypts files in your browser, so it needs JavaScript. / ファイルの復号をブラウザで行うため、JavaScript が必要です。</noscript></div>
+<script type="module" src="${main}"></script>
+</body>
+</html>
+`);
+const files = ["index.html", ...readdirSync(assets).sort().map((f) => `assets/${f}`)];
+for (const f of files) console.log(f, Bun.file(join(out, f)).size);
+// Published with each release, so anyone can compare what a server delivers.
+await Bun.write(join(root, "dist/web-assets.sha256"), files.map((f) => `${createHash("sha256").update(readFileSync(join(out, f))).digest("hex")}  ${f}\n`).join(""));

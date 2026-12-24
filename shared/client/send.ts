@@ -40,8 +40,8 @@ export interface SendRequest extends Targets {
   message: string;
   expiresInDays: number;
   notify: boolean;
-  /** Defaults to the key the server reports; the web client passes the one it derived from the passkey. */
-  senderPublicKey?: Uint8Array;
+  /** Never taken from the server's answer unchecked: whoever holds this key can open the package. */
+  senderPublicKey: Uint8Array;
   onProgress?: (sentBytes: number, totalBytes: number) => void;
   signal?: AbortSignal;
 }
@@ -97,7 +97,6 @@ async function putPart(api: Api, path: string, data: Uint8Array<ArrayBuffer>, si
 }
 
 export async function sendPackage(api: Api, ctx: SendContext, r: SendRequest, retryDelays = RETRY_DELAYS): Promise<SentTargets & { packageId: string }> {
-  const senderPublicKey = r.senderPublicKey ?? fromBase64Url(ctx.publicKey);
   const sizes = r.files.map((f) => ciphertextLength(f.size));
   const total = sizes.reduce((a, b) => a + b, 0);
   const { id, partSize } = await api.json<{ id: string; partSize: number }>("POST", "/packages", { sizes, expiresInDays: r.expiresInDays, notify: r.notify }, r.signal);
@@ -142,10 +141,10 @@ export async function sendPackage(api: Api, ctx: SendContext, r: SendRequest, re
     await flush();
   }
   const manifest = sealManifest(packageKey, packageId, { v: 1, message: r.message, files: r.files.map(({ name, size, type }) => ({ name, size, type })) });
-  const targets = prepareTargets(api.origin, id, packageKey, senderPublicKey, r);
+  const targets = prepareTargets(api.origin, id, packageKey, r.senderPublicKey, r);
   const ids = await api.json<{ links: string[]; enrolls: string[] }>("POST", `/packages/${id}/finalize`, {
     manifest: toBase64Url(manifest),
-    senderWrapped: toBase64Url(wrapFor(senderPublicKey, packageKey, { purpose: "sender", packageId })),
+    senderWrapped: toBase64Url(wrapFor(r.senderPublicKey, packageKey, { purpose: "sender", packageId })),
     audit: ctx.auditKeys.map((a) => ({ keyId: a.id, wrapped: toBase64Url(wrapFor(fromBase64Url(a.publicKey), packageKey, { purpose: "audit", packageId })) })),
     ...targets.body,
   }, r.signal);

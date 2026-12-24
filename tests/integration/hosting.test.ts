@@ -80,7 +80,7 @@ test("reports need an opened package, count once, and let the operator revoke", 
 test("an API token can send and nothing else, and stops when removed", async () => {
   const { token } = (await o.call("POST", "/api/tokens", { name: "nightly" })).body;
   const cli = new Api(ORIGIN, async (u, i) => f.app.request(u, i), { authorization: `Bearer ${token}` });
-  const send = async () => sendPackage(cli, await cli.json<SendContext>("GET", "/packages/context"), { files: [file("a", "a")], message: "", expiresInDays: 1, notify: false, links: [{}], enrolls: [], recipients: [] }, []);
+  const send = async () => sendPackage(cli, await cli.json<SendContext>("GET", "/packages/context"), { files: [file("a", "a")], message: "", expiresInDays: 1, notify: false, links: [{}], enrolls: [], recipients: [], senderPublicKey: o.identity().publicKey }, []);
   expect((await send()).links.length).toBe(1);
   for (const path of ["/packages", "/members", "/tokens", "/mail", "/audit", "/operator/orgs"]) expect([path, await code(cli.json("GET", path))]).toEqual([path, "LOGIN_REQUIRED"]);
   const { tokens } = (await o.call("GET", "/api/tokens")).body;
