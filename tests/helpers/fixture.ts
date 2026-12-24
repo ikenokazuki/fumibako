@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toBase64Url } from "../../shared/bytes.ts";
 import { Api } from "../../shared/client/api.ts";
+import type { Passkeys } from "../../shared/client/enroll.ts";
 import { sendPackage, type SendContext, type SendRequest, type SourceFile } from "../../shared/client/send.ts";
 import { deriveIdentity, PRF_SALT } from "../../shared/identity.ts";
 import { createApp } from "../../src/api/app.ts";
@@ -43,11 +44,27 @@ export class Client {
       headers: { ...(method === "GET" ? {} : { origin: ORIGIN }), ...(json === undefined ? {} : { "content-type": "application/json" }), ...(this.cookie ? { cookie: this.cookie } : {}), ...headers },
       ...(json === undefined ? {} : { body: JSON.stringify(json) }),
     });
-    const set = res.headers.get("set-cookie");
-    if (set) this.cookie = set.split(";")[0]!;
+    this.keepCookies(res);
     const body = res.headers.get("content-type")?.includes("json") ? await res.clone().json() : null;
     return { status: res.status, body, res };
   }
+  /** Cookies by name, the way a browser keeps them. */
+  private keepCookies(res: Response): void {
+    const jar = new Map(this.cookie.split("; ").filter(Boolean).map((x) => x.split(/=(.*)/s, 2) as [string, string]));
+    for (const c of res.headers.getSetCookie()) {
+      const [name, value] = c.split(";")[0]!.split(/=(.*)/s, 2) as [string, string];
+      jar.set(name, value);
+    }
+    this.cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+  }
+  /** What the browser's passkey prompt would return. */
+  passkeys: Passkeys = {
+    create: async (o) => {
+      await this.auth.init();
+      return { response: await this.auth.register((o as { challenge: string }).challenge, ORIGIN, "localhost"), prf: this.prf() };
+    },
+    get: async (o) => ({ response: await this.auth.authenticate((o as { challenge: string }).challenge, ORIGIN, "localhost"), prf: this.prf() }),
+  };
   prf = () => this.auth.prf(PRF_SALT);
   identity = (purpose: "member" | "recipient" | "audit" = "member") => deriveIdentity(this.prf(), purpose, this.tenantId);
 
@@ -94,7 +111,7 @@ export class Fixture {
       this.mails.push({ ...mail, relay: relay.host });
       return this.relayReply;
     };
-    this.deps = { db: this.db, config: cfg, lookup, mailer: new Mailer(this.db, cfg, transport, lookup, () => this.clock), blobs: new DiskBlobStore(join(this.dir, "blobs")), now: () => this.clock, setupToken: "setup-token", ...over };
+    this.deps = { db: this.db, config: cfg, lookup, oidcFetch: async () => new Response(null, { status: 500 }), mailer: new Mailer(this.db, cfg, transport, lookup, () => this.clock), blobs: new DiskBlobStore(join(this.dir, "blobs")), now: () => this.clock, setupToken: "setup-token", ...over };
     this.app = createApp(this.deps);
   }
   client = () => new Client(this);

@@ -31,7 +31,7 @@ export function recipientRoutes(deps: Deps): Hono<Env> {
         if (!r) return [];
         const proof = s.get<{ package_id: string; sender_wrapped: Uint8Array; enrollment_tag: Uint8Array }>(
           `SELECT g.package_id, g.sender_wrapped, g.enrollment_tag FROM grants g JOIN packages p ON p.id = g.package_id
-           WHERE g.tenant_id = $t AND g.recipient_id = $id AND g.kind = 'enroll' AND g.enrollment_tag IS NOT NULL AND p.member_id = $me ORDER BY g.used_at DESC LIMIT 1`, { id: r.id, me });
+           WHERE g.tenant_id = $t AND g.recipient_id = $id AND g.kind = 'enroll' AND g.enrollment_tag IS NOT NULL AND p.member_id = $me ORDER BY g.used_at DESC, g.rowid DESC LIMIT 1`, { id: r.id, me });
         return [{ id: r.id, email: address, publicKey: b64(r.public_key), proof: proof && { packageId: proof.package_id, senderWrapped: b64(proof.sender_wrapped), tag: b64(proof.enrollment_tag) } }];
       }),
     });

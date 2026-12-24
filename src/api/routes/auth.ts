@@ -10,6 +10,7 @@ import { Scope } from "../../tenants/scope.ts";
 import { anyTenant, checkSlug, insertTenant, tenantById, tenantBySlug } from "../../tenants/store.ts";
 import { body, bytes, clientIp, email, obj, optional, RateLimiter, requireMember, setSessionCookie, str, type Deps, type Env } from "../context.ts";
 import { syncAuditFlag } from "./audit.ts";
+import { ssoDomains, ssoLogin } from "./sso.ts";
 
 interface RegisterData {
   memberId: string;
@@ -17,6 +18,8 @@ interface RegisterData {
   name: string;
   newOrg: { slug: string; name: string; operator: boolean; inviteHash: string | null } | null;
   inviteId: string | null;
+  /** Hash naming the finished single sign-on that lets this person join without an invitation. */
+  sso: string | null;
 }
 
 export function meOf(s: Session) {
@@ -40,7 +43,7 @@ export function authRoutes(deps: Deps): Hono<Env> {
   const newOrgOptions = async (b: { orgName: string; slug: string; email: string; name: string }, operator: boolean, inviteHash: string | null) => {
     const slug = checkSlug(b.slug);
     if (tenantBySlug(db, slug)) throw new AppError(409, "SLUG_TAKEN");
-    const data: RegisterData = { memberId: newId(), email: b.email, name: b.name, newOrg: { slug, name: b.orgName, operator, inviteHash }, inviteId: null };
+    const data: RegisterData = { memberId: newId(), email: b.email, name: b.name, newOrg: { slug, name: b.orgName, operator, inviteHash }, inviteId: null, sso: null };
     return registrationOptions(db, config, now(), { tenantId: newId(), flow: "register", data, userName: b.email, orgName: b.orgName });
   };
   const orgFields = { orgName: str(80), slug: str(40), email, name: str(80) };
@@ -75,8 +78,21 @@ export function authRoutes(deps: Deps): Hono<Env> {
     const b = await body(c, { token: str(100), name: str(80) });
     const inv = findInvite(b.token);
     if (!inv) throw new AppError(403, "INVITE_INVALID");
-    const data: RegisterData = { memberId: newId(), email: inv.email, name: b.name, newOrg: null, inviteId: inv.id };
+    const data: RegisterData = { memberId: newId(), email: inv.email, name: b.name, newOrg: null, inviteId: inv.id, sso: null };
     return c.json(await registrationOptions(db, config, now(), { tenantId: inv.tenant_id, flow: "register", data, userName: inv.email, orgName: inv.org_name }));
+  });
+
+  /** Colleagues whose address the identity provider confirmed may join by themselves, if an owner allowed their domain. */
+  app.post("/sso/options", async (c) => {
+    const { slug } = await body(c, { slug: str(40) });
+    const t = tenantBySlug(db, slug);
+    const login = t && ssoLogin(deps, c, t.id);
+    if (!t || !login) throw new AppError(403, "SSO_REQUIRED");
+    const s = new Scope(db, t.id);
+    if (!ssoDomains(s).includes(login.email.split("@")[1]!)) throw new AppError(403, "SSO_DOMAIN_NOT_ALLOWED");
+    if (s.get("SELECT 1 FROM members WHERE tenant_id = $t AND email = $email", { email: login.email })) throw new AppError(409, "MEMBER_EXISTS");
+    const data: RegisterData = { memberId: newId(), email: login.email, name: login.name ?? login.email, newOrg: null, inviteId: null, sso: login.state_hash };
+    return c.json(await registrationOptions(db, config, now(), { tenantId: t.id, flow: "register", data, userName: login.email, orgName: t.name }));
   });
 
   app.post("/register/verify", async (c) => {
@@ -93,6 +109,10 @@ export function authRoutes(deps: Deps): Hono<Env> {
         if (d.newOrg.inviteHash && db.query("UPDATE org_invites SET used_at = $at, tenant_id = $id WHERE token_hash = $hash AND used_at IS NULL").run({ at, id: ch.tenantId, hash: d.newOrg.inviteHash }).changes !== 1) throw new AppError(403, "INVITE_INVALID");
         insertTenant(db, { id: ch.tenantId, slug: d.newOrg.slug, name: d.newOrg.name }, at);
         recordEvent(s, { kind: "org_created", actor: d.email }, at);
+      } else if (d.sso) {
+        role = "member";
+        if (!s.get("SELECT 1 FROM oidc_logins WHERE state_hash = $sso AND tenant_id = $t AND completed_at IS NOT NULL", { sso: d.sso })) throw new AppError(403, "SSO_REQUIRED");
+        if (s.get("SELECT 1 FROM members WHERE tenant_id = $t AND email = $email", { email: d.email })) throw new AppError(409, "MEMBER_EXISTS");
       } else {
         const inv = s.get<{ role: "owner" | "member" }>("UPDATE invites SET used_at = $at WHERE id = $id AND tenant_id = $t AND used_at IS NULL RETURNING role", { at, id: d.inviteId });
         if (!inv) throw new AppError(403, "INVITE_INVALID");
@@ -143,6 +163,7 @@ export function authRoutes(deps: Deps): Hono<Env> {
       "SELECT p.*, m.email FROM passkeys p JOIN members m ON m.id = p.member_id WHERE p.tenant_id = $t AND p.credential_id = $cid AND m.status = 'active'", { cid: String(b.response.id) });
     if (!row) throw new AppError(401, "PASSKEY_UNKNOWN");
     const counter = await verifyAuthentication(config, ch.challenge, b.response, row);
+    if (t.sso_required && ssoLogin(deps, c, t.id)?.email !== row.email) throw new AppError(403, "SSO_REQUIRED");
     s.run("UPDATE passkeys SET counter = $counter WHERE tenant_id = $t AND member_id = $id", { counter, id: row.member_id });
     setSessionCookie(c, config, createSession(db, t.id, row.member_id, now()));
     return c.json({ ok: true });

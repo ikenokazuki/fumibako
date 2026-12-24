@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { Context, MiddlewareHandler } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { findSession, isRecent, SESSION_MAX, type Session } from "../auth/sessions.ts";
+import type { OidcFetch } from "../auth/oidc.ts";
 import type { BlobStore } from "../blobs/store.ts";
 import type { Config } from "../config.ts";
 import { AppError } from "../errors.ts";
@@ -16,6 +17,7 @@ export interface Deps {
   now: () => number;
   mailer: Mailer;
   lookup: Lookup;
+  oidcFetch: OidcFetch;
   /** One-time token printed at startup while no organization exists. */
   setupToken: string | null;
 }

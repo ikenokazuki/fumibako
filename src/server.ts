@@ -27,7 +27,7 @@ export function startServer(env: Record<string, string | undefined>): { url: str
   const blobs = blobStore(config);
   const setupToken = anyTenant(db) ? null : newToken();
   const mailer = new Mailer(db, config, smtpTransport, systemLookup, Date.now);
-  const deps: Deps = { db, config, blobs, mailer, lookup: systemLookup, now: Date.now, setupToken };
+  const deps: Deps = { db, config, blobs, mailer, lookup: systemLookup, oidcFetch: (u, i) => fetch(u, i), now: Date.now, setupToken };
   const app = createApp(deps);
   const server = Bun.serve({
     hostname: config.host,

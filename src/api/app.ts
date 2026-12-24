@@ -9,6 +9,7 @@ import { mailRoutes } from "./routes/mail.ts";
 import { operatorRoutes, reportRoutes } from "./routes/operator.ts";
 import { packageRoutes } from "./routes/packages.ts";
 import { enrollRoutes, recipientRoutes } from "./routes/recipients.ts";
+import { ssoRoutes } from "./routes/sso.ts";
 import { tokenRoutes } from "./routes/tokens.ts";
 
 const CSP = [
@@ -47,6 +48,7 @@ export function createApp(deps: Deps): Hono<Env> {
   app.route("/api/recipients", recipientRoutes(deps));
   app.route("/api/enroll", enrollRoutes(deps, proofs));
   app.route("/api/audit", auditRoutes(deps));
+  app.route("/api/sso", ssoRoutes(deps));
   app.route("/api/tokens", tokenRoutes(deps));
   app.route("/api/mail", mailRoutes(deps, "org"));
   app.route("/api/operator/mail", mailRoutes(deps, "server"));

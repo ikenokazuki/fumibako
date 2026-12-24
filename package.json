@@ -8,7 +8,7 @@
   "packageManager": "bun@1.5.0",
   "scripts": {
     "dev:app": "bun run src/main.ts",
-    "test": "NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost bun test --timeout 30000 tests/",
+    "test": "NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost bun test --parallel=4 --timeout 30000 tests/",
     "typecheck": "tsc --noEmit",
     "check:licenses": "bun run scripts/check-licenses.ts"
   },
