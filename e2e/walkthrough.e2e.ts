@@ -139,11 +139,30 @@ test("turn on mail, deliver to a person, then again with the passkey alone", asy
   };
   await deliver(files[0]!);
   const url = keep(await owner.getByLabel("tanaka@guest.example に送るリンク").inputValue());
+
+  // The link is not sent yet; the list says so until the sender opens a mail with it, and then until the recipient registers.
+  await owner.getByRole("link", { name: "送ったもの", exact: true }).click();
+  await owner.getByRole("link", { name: "リンク未送信 1人" }).click();
+  await expect(owner.getByText("リンク未送信")).toBeVisible();
+  await button(owner, "ファイル名とリンクを表示").click();
+  const gmail = owner.getByRole("link", { name: "Gmail で開く" });
+  for (const a of [gmail, owner.getByRole("link", { name: "Outlook で開く" })]) expect(new URL((await a.getAttribute("href"))!).searchParams.get("body")).toContain(`\n${url}\n`);
+  // Only the click counts here; the test must not reach the real service.
+  await gmail.evaluate((a) => a.addEventListener("click", (e) => e.preventDefault()));
+  await gmail.click();
+  await expect(owner.getByText("リンク未送信")).toBeHidden();
+  await owner.getByRole("link", { name: "送ったもの", exact: true }).click();
+  await expect(owner.getByText("登録待ち 1人")).toBeVisible();
   await guest.goto(url);
   await button(guest, "確認コードをメールで受け取る").click();
   await guest.getByLabel("確認コード（6桁）").fill(/\d{6}/.exec(await mailTo("tanaka@guest.example"))![0]);
   await button(guest, "パスキーを作って開く").click();
   expect(sha(await saved(guest, files[0]!.name))).toBe(sha(files[0]!.buffer));
+
+  await owner.reload();
+  await expect(owner.getByRole("heading", { name: "送ったもの" })).toBeVisible();
+  await expect(owner.getByRole("table")).toBeVisible();
+  await expect(owner.getByText("登録待ち")).toBeHidden();
 
   // The first link keeps working, now with the passkey.
   await guest.goto("about:blank");

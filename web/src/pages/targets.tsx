@@ -5,6 +5,8 @@ import type { SendContext, SentTargets, Targets } from "../../../shared/client/s
 import { acceptAuditKeys, forgetRecipients, judgeRecipients, unknownAuditKeys, type LookupReply } from "../../../shared/client/trust.ts";
 import { Alert, Check, Copy, CopyBox, Field } from "../components.tsx";
 import { useT } from "../i18n/index.tsx";
+import { composeUrls } from "../lib/compose.ts";
+import { markHanded, useHanded } from "../lib/handed.ts";
 import { withPins } from "../lib/pins.ts";
 import { api, useSession } from "../lib/session.tsx";
 
@@ -126,10 +128,32 @@ export function useTargets() {
 }
 const linkOf = (v: Wanted) => ({ label: v.label.trim() || null, passphrase: v.passphrase || null, maxOpens: v.maxOpens ? Number(v.maxOpens) : null });
 
+/** One first-time link and the ways to mail it. */
+export function EnrollLink({ id, email, url }: { id: string; email: string; url: string }) {
+  const { t } = useT();
+  const { me } = useSession();
+  const handed = useHanded().has(id);
+  const body = t("mail.body", { url, name: me!.member.name, org: me!.org.name });
+  const compose = composeUrls(email, t("mail.subject", { org: me!.org.name }), body);
+  const mark = () => markHanded(id);
+  return (
+    <>
+      <CopyBox label={t("sent.enrollFor", { email })} value={url} onCopied={mark} />
+      <div className="actions">
+        <a className="button" href={compose.app} onClick={mark}>{t("mail.open")}</a>
+        <a className="button secondary" href={compose.gmail} target="_blank" rel="noopener noreferrer" onClick={mark}>{t("mail.gmail")}</a>
+        <a className="button secondary" href={compose.outlook} target="_blank" rel="noopener noreferrer" onClick={mark}>{t("mail.outlook")}</a>
+        <Copy text={body} label={t("mail.copy")} onCopied={mark} />
+      </div>
+      <p role="status" className="muted">{handed && t("sent.handed")}</p>
+    </>
+  );
+}
+
 /** The links of one delivery. Each carries the key, so the sender passes it on; the server never sees it. */
 export function SentLinks({ sent, passphrase, direct }: { sent: SentTargets; passphrase: boolean; direct: number }) {
   const { t } = useT();
-  const { me } = useSession();
+  const handed = useHanded();
   return (
     <>
       {direct > 0 && <p className="ok">{t("sent.direct", { n: direct })}</p>}
@@ -143,20 +167,8 @@ export function SentLinks({ sent, passphrase, direct }: { sent: SentTargets; pas
           <p className="hint">{t(passphrase ? "sent.link.passphrase" : "sent.link.hint")}</p>
         </section>
       ))}
-      {sent.enrolls.length > 0 && <Alert>{t("sent.enroll.lead")}</Alert>}
-      {sent.enrolls.map((e) => {
-        const subject = t("mail.subject", { org: me!.org.name });
-        const body = t("mail.body", { url: e.url, name: me!.member.name, org: me!.org.name });
-        return (
-          <section key={e.url} className="card">
-            <CopyBox label={t("sent.enrollFor", { email: e.email })} value={e.url} />
-            <div className="actions">
-              <a className="button" href={`mailto:${encodeURIComponent(e.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`}>{t("mail.open")}</a>
-              <Copy text={body} label={t("mail.copy")} />
-            </div>
-          </section>
-        );
-      })}
+      {sent.enrolls.some((e) => !handed.has(e.id)) && <Alert>{t("sent.enroll.lead")}</Alert>}
+      {sent.enrolls.map((e) => <section key={e.id} className="card"><EnrollLink {...e} /></section>)}
     </>
   );
 }

@@ -98,6 +98,18 @@ describe("first delivery", () => {
     await o.call("DELETE", "/api/operator/mail");
     expect(await code(o.send({ enrolls: [BOB] }))).toBe("MAIL_DISABLED");
   });
+  test("the list names the first-time links nobody has used yet, also to an owner who did not send them", async () => {
+    const carol = await f.join(o, "carol@example.com");
+    const s = await carol.send({ enrolls: [BOB, "dave@example.net"], links: [{}] });
+    const rows = async (c: Client, q = "") => (await c.api().json<{ packages: { id: string; mine: number; waiting: string | null }[] }>("GET", `/packages${q}`)).packages.map((p) => [p.id, p.mine, p.waiting?.split("\n").sort() ?? null]);
+    const [bobs, daves] = s.enrolls.map((e) => e.id) as [string, string];
+    expect(parseLink(s.enrolls[0]!.url).grantId).toBe(bobs);
+    expect(await rows(carol)).toEqual([[s.packageId, 1, [bobs, daves].sort()]]);
+    expect(await rows(o, "?all=1")).toEqual([[s.packageId, 0, [bobs, daves].sort()]]);
+    const c = f.client();
+    await enroll(c.api(), c.passkeys, { ...(await start(c, s.enrolls[0]!.url)), code: mailedCode(), passkey: "new" });
+    expect(await rows(carol)).toEqual([[s.packageId, 1, [daves]]]);
+  });
   test("a passkey belongs to one address", async () => {
     const { client: bob, sent } = await enrolled();
     const l = await start(bob, (await o.send({ enrolls: ["dave@example.net"] })).enrolls[0]!.url);

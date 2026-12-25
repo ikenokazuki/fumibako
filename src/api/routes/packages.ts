@@ -124,11 +124,12 @@ export function packageRoutes(deps: Deps): Hono<Env> {
     const all = c.req.query("all") === "1" && m.role === "owner";
     return c.json({
       packages: c.get("scope").all(
-        `SELECT p.id, m.name AS sender, p.size, p.audited, p.created_at AS createdAt, p.expires_at AS expiresAt,
+        `SELECT p.id, m.name AS sender, p.member_id = $id AS mine, p.size, p.audited, p.created_at AS createdAt, p.expires_at AS expiresAt,
            CASE WHEN p.state = 'ready' AND p.expires_at <= $now THEN 'expired' ELSE p.state END AS state,
            (SELECT count(*) FROM package_files f WHERE f.package_id = p.id) AS files,
            (SELECT coalesce(sum(opens), 0) FROM grants g WHERE g.package_id = p.id AND g.kind IN ('link', 'enroll', 'recipient')) AS opens,
-           (SELECT group_concat(coalesce(g.email, g.label, ''), char(10)) FROM grants g WHERE g.package_id = p.id AND g.kind IN ('link', 'enroll', 'recipient')) AS targets
+           (SELECT group_concat(coalesce(g.email, g.label, ''), char(10)) FROM grants g WHERE g.package_id = p.id AND g.kind IN ('link', 'enroll', 'recipient')) AS targets,
+           (SELECT group_concat(g.id, char(10)) FROM grants g WHERE g.package_id = p.id AND g.kind = 'enroll' AND g.state = 'active') AS waiting
          FROM packages p JOIN members m ON m.id = p.member_id
          WHERE p.tenant_id = $t AND p.state <> 'uploading' AND ($all = 1 OR p.member_id = $id) ORDER BY p.created_at DESC LIMIT 200`,
         { now: now(), all: all ? 1 : 0, id: m.id }),

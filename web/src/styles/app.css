@@ -50,6 +50,7 @@ textarea { resize: vertical; field-sizing: content; min-height: 3.5lh; max-heigh
 :is(input, textarea):user-invalid { border-color: var(--danger); border-width: 2px; }
 .hint, .muted { color: var(--muted); }
 .hint { font-size: .9rem; margin: 0; }
+.unsent { color: var(--danger); font-weight: 700; }
 .check { display: flex; gap: .6rem; align-items: start; padding-block: .3rem; }
 .check input { flex: none; width: 1.2rem; height: 1.2rem; margin-block-start: .3rem; }
 .check input:disabled + div { color: var(--muted); }
@@ -57,7 +58,7 @@ textarea { resize: vertical; field-sizing: content; min-height: 3.5lh; max-heigh
 button, .button { font: inherit; font-weight: 600; min-height: 2.75rem; padding: .5rem 1.1rem; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; text-decoration: none; display: inline-block; justify-self: start; }
 button + .hint { margin-block-start: 1rem; }
 button:disabled { opacity: .55; cursor: default; }
-button.secondary { background: transparent; color: var(--accent); }
+button.secondary, .button.secondary { background: transparent; color: var(--accent); }
 button.danger { background: transparent; border-color: var(--danger); color: var(--danger); }
 button.link { background: none; border: 0; padding: .25rem; min-height: 1.75rem; color: var(--accent); text-decoration: underline; font-weight: 400; }
 .actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-block: 1rem; }

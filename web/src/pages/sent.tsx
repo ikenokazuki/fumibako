@@ -8,11 +8,24 @@ import { openManifest, type Manifest } from "../../../shared/manifest.ts";
 import { unwrapWith } from "../../../shared/wrap.ts";
 import { Alert, Check, Confirm, CopyBox, Form, Loaded, Page, useAction, useData } from "../components.tsx";
 import { useT, type Key } from "../i18n/index.tsx";
+import { useHanded, waitingFor } from "../lib/handed.ts";
 import { api, useSession } from "../lib/session.tsx";
 import { run as work } from "../lib/work.ts";
-import { nothingWanted, SentLinks, TargetFields, useTargets, type Context, type Wanted } from "./targets.tsx";
+import { EnrollLink, nothingWanted, SentLinks, TargetFields, useTargets, type Context, type Wanted } from "./targets.tsx";
 
-interface Row { id: string; sender: string; size: number; files: number; state: "ready" | "revoked" | "expired"; opens: number; targets: string | null; createdAt: number; expiresAt: number; audited: number }
+interface Row { id: string; sender: string; size: number; files: number; state: "ready" | "revoked" | "expired"; opens: number; targets: string | null; createdAt: number; expiresAt: number; audited: number; mine: number; /** Unused first-time links, one id on each line. */ waiting: string | null }
+
+/** First-time links that are not used yet. They are easy to forget: the server cannot send them. */
+function Waiting({ row }: { row: Row }) {
+  const { t } = useT();
+  const { unsent, waiting } = waitingFor(row, useHanded());
+  return (
+    <>
+      {unsent > 0 && <><br /><Link className="unsent" to={`/sent/${row.id}`}>{t("list.unsent", { n: unsent })}</Link></>}
+      {waiting > 0 && <><br /><span className="muted">{t("list.waiting", { n: waiting })}</span></>}
+    </>
+  );
+}
 
 export function SentList() {
   const { t, date, size } = useT();
@@ -33,7 +46,7 @@ export function SentList() {
                 <td>{(p.targets ?? "").split("\n").map((x) => x || t("aLink")).join(", ")}</td>
                 <td>{p.files} ({size(p.size)})</td>
                 <td>{p.opens}</td>
-                <td>{t(`state.${p.state}`)}</td>
+                <td>{t(`state.${p.state}`)}<Waiting row={p} /></td>
               </tr>
             ))}</tbody>
           </table>
@@ -64,6 +77,7 @@ export function PackageDetail() {
   const unlock = useAction();
   const more = useAction();
   const { prepare, dialog } = useTargets();
+  const handed = useHanded();
 
   const unlockWith = (d: Detail) => unlock.run(async () => {
     const prf = await secret();
@@ -103,13 +117,18 @@ export function PackageDetail() {
             </section>
           )}
           <h2>{t("list.to")}</h2>
-          <ul className="grants">{d.grants.map((g) => (
+          <ul className="grants">{d.grants.map((g) => {
+            const unsent = d.mine && d.state === "ready" && g.kind === "enroll" && g.state === "active" && !handed.has(g.id);
+            const url = d.state === "ready" && g.state === "active" ? open?.links[g.id] : undefined;
+            return (
             <li key={g.id} className="card">
-              <p><strong>{g.email ?? g.label ?? t("aLink")}</strong> <span className="muted">{t(g.kind === "recipient" && g.state === "used" ? "grant.replaced" : `grant.${g.kind}`)} · {g.kind === "enroll" ? t(g.state === "used" ? "grant.enrolled" : "grant.waiting") : t("grant.opens", { n: g.opens, max: g.maxOpens ? ` / ${g.maxOpens}` : "" })}</span></p>
-              {d.state === "ready" && open?.links[g.id] && g.state === "active" && <CopyBox label={t("sent.link")} value={open.links[g.id]!} />}
+              <p><strong>{g.email ?? g.label ?? t("aLink")}</strong> <span className="muted">{t(g.kind === "recipient" && g.state === "used" ? "grant.replaced" : `grant.${g.kind}`)} · {g.kind === "enroll" ? (unsent ? <strong className="unsent">{t("grant.unsent")}</strong> : t(g.state === "used" ? "grant.enrolled" : "grant.waiting")) : t("grant.opens", { n: g.opens, max: g.maxOpens ? ` / ${g.maxOpens}` : "" })}</span></p>
+              {url && (g.kind === "enroll" ? <EnrollLink id={g.id} email={g.email!} url={url} /> : <CopyBox label={t("sent.link")} value={url} />)}
+              {unsent && !open && <p className="hint">{t("grant.unsent.hint")}</p>}
               {d.state === "ready" && g.state === "active" && <Confirm trigger={t("grant.remove")} title={t("grant.remove")} action={t("grant.remove")} onConfirm={async () => { await api.json("DELETE", `/packages/${d.id}/grants/${g.id}`); await detail.reload(); }}><p>{t("grant.remove.body")}</p></Confirm>}
             </li>
-          ))}</ul>
+            );
+          })}</ul>
           {added && <SentLinks sent={added} passphrase={added.passphrase} direct={added.direct} />}
           {d.mine && d.state === "ready" && open && ctx.data && (
             <details>

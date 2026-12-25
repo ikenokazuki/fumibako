@@ -98,7 +98,7 @@ export function Form({ onSubmit, onChange, children }: { onSubmit: (data: (name:
 }
 
 /** Copies text and says so in a live region next to the button. */
-export function Copy({ text, label, primary }: { text: string; label?: string; primary?: boolean }) {
+export function Copy({ text, label, primary, onCopied }: { text: string; label?: string; primary?: boolean; onCopied?: (() => void) | undefined }) {
   const { t } = useT();
   const [state, set] = useState<"" | "copied" | "copyFailed">("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -110,6 +110,7 @@ export function Copy({ text, label, primary }: { text: string; label?: string; p
         set("");
         const next = await navigator.clipboard.writeText(text).then(() => "copied" as const, () => "copyFailed" as const);
         set(next);
+        if (next === "copied") onCopied?.();
         timer.current = setTimeout(() => set(""), 2500);
       }}>{label ?? t("copy")}</button>
       <span role="status" className="tip">{state && t(state)}</span>
@@ -118,11 +119,11 @@ export function Copy({ text, label, primary }: { text: string; label?: string; p
 }
 
 /** A secret or link that is shown for copying. */
-export function CopyBox({ label, value }: { label: string; value: string }) {
+export function CopyBox({ label, value, onCopied }: { label: string; value: string; onCopied?: () => void }) {
   return (
     <div className="copybox">
       <Field label={label} readOnly value={value} onFocus={(e) => e.currentTarget.select()} />
-      <Copy text={value} />
+      <Copy text={value} onCopied={onCopied} />
     </div>
   );
 }

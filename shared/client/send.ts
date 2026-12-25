@@ -35,7 +35,7 @@ export interface Targets {
 }
 export interface SentTargets {
   links: { url: string; label: string | null }[];
-  enrolls: { url: string; email: string }[];
+  enrolls: { id: string; url: string; email: string }[];
 }
 export interface SendRequest extends Targets {
   files: SourceFile[];
@@ -77,7 +77,7 @@ export function prepareTargets(origin: string, packageId: string, packageKey: Ui
     /** Builds the URLs once the server has assigned the ids. */
     urls: (ids: { links: string[]; enrolls: string[] }): SentTargets => ({
       links: links.map((l, i) => ({ url: `${origin}/l/${ids.links[i]}#${toBase64Url(l.linkKey)}`, label: l.r.label || null })),
-      enrolls: enrolls.map((e, i) => ({ url: `${origin}/e/${ids.enrolls[i]}#${toBase64Url(e.linkKey)}`, email: e.email })),
+      enrolls: enrolls.map((e, i) => ({ id: ids.enrolls[i]!, url: `${origin}/e/${ids.enrolls[i]}#${toBase64Url(e.linkKey)}`, email: e.email })),
     }),
   };
 }
