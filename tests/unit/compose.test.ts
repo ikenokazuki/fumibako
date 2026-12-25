@@ -18,6 +18,12 @@ test("every way to write the mail keeps the address, the line breaks and the lin
   for (const url of Object.values(u)) expect(url).not.toMatch(/[+#]/);
 });
 
+test("without an address the mail opens with nobody in it", () => {
+  const u = composeUrls("", "s", "b");
+  expect(u.app).toBe("mailto:?subject=s&body=b");
+  for (const url of [u.gmail, u.outlook]) expect([...new URL(url).searchParams.keys()]).not.toContain("to");
+});
+
 test("a first-time link counts as unsent until this browser has handed it over", () => {
   const row = { state: "ready", mine: 1, waiting: "g1\ng2\ng3" };
   expect(waitingFor(row, new Set())).toEqual({ unsent: 3, waiting: 0 });

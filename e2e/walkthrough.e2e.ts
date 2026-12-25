@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { appLogs, BASE_URL, copyData, MAIL_PORT, stopApp } from "./containers.ts";
 
 test.describe.configure({ mode: "serial" });
@@ -60,6 +60,8 @@ const files = [
 ];
 const CHOOSE = "ファイルを選ぶ";
 const LINK = /^受け取り用のリンク/;
+/** What a button would put into the sender's own mail. The tests never open the real services. */
+const draft = async (scope: Page | Locator, service: "Gmail" | "Outlook") => new URL((await scope.getByRole("link", { name: `${service} で開く` }).getAttribute("href"))!).searchParams;
 
 let owner: Page;
 let guest: Page;
@@ -88,6 +90,11 @@ test("set up, send with a link, open in another browser, revoke", async ({ brows
   await owner.getByLabel("合言葉", { exact: true }).fill("ひみつの合言葉");
   await button(owner, "暗号化して送る").click();
   const url = keep(await owner.getByLabel(LINK).inputValue());
+  const mail = await draft(owner, "Gmail");
+  expect(mail.get("to")).toBeNull();
+  expect(mail.get("body")).toContain(`\n${url}\n`);
+  expect(mail.get("body")).toContain("合言葉は別の方法で");
+  expect(mail.get("body")).not.toContain("ひみつの合言葉");
 
   guest = await person(browser, "guest");
   await guest.goto(url);
@@ -146,7 +153,7 @@ test("turn on mail, deliver to a person, then again with the passkey alone", asy
   await expect(owner.getByText("リンク未送信")).toBeVisible();
   await button(owner, "ファイル名とリンクを表示").click();
   const gmail = owner.getByRole("link", { name: "Gmail で開く" });
-  for (const a of [gmail, owner.getByRole("link", { name: "Outlook で開く" })]) expect(new URL((await a.getAttribute("href"))!).searchParams.get("body")).toContain(`\n${url}\n`);
+  for (const service of ["Gmail", "Outlook"] as const) expect((await draft(owner, service)).get("body")).toContain(`\n${url}\n`);
   // Only the click counts here; the test must not reach the real service.
   await gmail.evaluate((a) => a.addEventListener("click", (e) => e.preventDefault()));
   await gmail.click();
@@ -176,6 +183,17 @@ test("turn on mail, deliver to a person, then again with the passkey alone", asy
   await expect(owner.getByText("1人にお知らせのメールを送りました。")).toBeVisible();
   const notice = /http\S+\/r\/\S+/.exec(await mailTo("tanaka@guest.example", 2))![0];
   expect(notice).not.toContain("#");
+  // The sender can also tell them from their own mail, here and later; that link carries no key either.
+  const own = owner.getByRole("group").filter({ hasText: "自分のメールでも知らせる" });
+  for (const place of ["sent", "details"]) {
+    if (place === "details") await owner.getByRole("link", { name: "送ったものの詳細" }).click();
+    await expect(owner.getByRole("link", { name: "Gmail で開く" })).toBeHidden();
+    await owner.getByText("自分のメールでも知らせる").click();
+    const again = await draft(own, "Outlook");
+    expect(again.get("to")).toBe("tanaka@guest.example");
+    expect(again.get("body")).toContain(`\n${notice}\n`);
+    expect(again.get("body")).not.toContain("#");
+  }
   await guest.goto(notice);
   await button(guest, "パスキーで開く").click();
   expect((await saved(guest, second.name)).toString()).toBe("second");

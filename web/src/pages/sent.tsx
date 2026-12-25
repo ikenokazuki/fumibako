@@ -11,7 +11,7 @@ import { useT, type Key } from "../i18n/index.tsx";
 import { useHanded, waitingFor } from "../lib/handed.ts";
 import { api, useSession } from "../lib/session.tsx";
 import { run as work } from "../lib/work.ts";
-import { EnrollLink, nothingWanted, SentLinks, TargetFields, useTargets, type Context, type Wanted } from "./targets.tsx";
+import { EnrollLink, LinkMail, nothingWanted, OwnNotice, SentLinks, TargetFields, useTargets, type Context, type Wanted } from "./targets.tsx";
 
 interface Row { id: string; sender: string; size: number; files: number; state: "ready" | "revoked" | "expired"; opens: number; targets: string | null; createdAt: number; expiresAt: number; audited: number; mine: number; /** Unused first-time links, one id on each line. */ waiting: string | null }
 
@@ -73,7 +73,7 @@ export function PackageDetail() {
   const ctx = useData<Context>("/packages/context");
   const [open, setOpen] = useState<Unlocked | null>(null);
   const [wanted, setWanted] = useState<Wanted>(nothingWanted);
-  const [added, setAdded] = useState<(SentTargets & { passphrase: boolean; direct: number }) | null>(null);
+  const [added, setAdded] = useState<(SentTargets & { passphrase: boolean; direct: string[] }) | null>(null);
   const unlock = useAction();
   const more = useAction();
   const { prepare, dialog } = useTargets();
@@ -123,13 +123,14 @@ export function PackageDetail() {
             return (
             <li key={g.id} className="card">
               <p><strong>{g.email ?? g.label ?? t("aLink")}</strong> <span className="muted">{t(g.kind === "recipient" && g.state === "used" ? "grant.replaced" : `grant.${g.kind}`)} · {g.kind === "enroll" ? (unsent ? <strong className="unsent">{t("grant.unsent")}</strong> : t(g.state === "used" ? "grant.enrolled" : "grant.waiting")) : t("grant.opens", { n: g.opens, max: g.maxOpens ? ` / ${g.maxOpens}` : "" })}</span></p>
-              {url && (g.kind === "enroll" ? <EnrollLink id={g.id} email={g.email!} url={url} /> : <CopyBox label={t("sent.link")} value={url} />)}
+              {url && (g.kind === "enroll" ? <EnrollLink id={g.id} email={g.email!} url={url} /> : <><CopyBox label={t("sent.link")} value={url} /><LinkMail url={url} passphrase={g.passphrase} /></>)}
+              {d.mine && d.state === "ready" && g.kind === "recipient" && g.state === "active" && <OwnNotice packageId={d.id} emails={[g.email!]} />}
               {unsent && !open && <p className="hint">{t("grant.unsent.hint")}</p>}
               {d.state === "ready" && g.state === "active" && <Confirm trigger={t("grant.remove")} title={t("grant.remove")} action={t("grant.remove")} onConfirm={async () => { await api.json("DELETE", `/packages/${d.id}/grants/${g.id}`); await detail.reload(); }}><p>{t("grant.remove.body")}</p></Confirm>}
             </li>
             );
           })}</ul>
-          {added && <SentLinks sent={added} passphrase={added.passphrase} direct={added.direct} />}
+          {added && <SentLinks sent={added} packageId={d.id} passphrase={added.passphrase} direct={added.direct} />}
           {d.mine && d.state === "ready" && open && ctx.data && (
             <details>
               <summary>{t("detail.add")}</summary>
@@ -137,7 +138,7 @@ export function PackageDetail() {
                 const targets = await prepare(wanted, null);
                 if (!targets) return;
                 const sent = await work("addTargets", { packageId: d.id, packageKey: open.packageKey, senderPublicKey: open.publicKey, targets });
-                setAdded({ ...sent, passphrase: wanted.passphrase !== "", direct: targets.recipients.length });
+                setAdded({ ...sent, passphrase: wanted.passphrase !== "", direct: targets.recipients.map((x) => x.email) });
                 setWanted(nothingWanted);
                 await detail.reload();
               })}>

@@ -85,7 +85,7 @@ export function Send() {
   const [folder, setFolder] = useState(false);
   const [wanted, setWanted] = useState<Wanted>(nothingWanted);
   const [progress, setProgress] = useState<[number, number] | null>(null);
-  const [sent, setSent] = useState<(SentTargets & { packageId: string; passphrase: boolean; direct: number }) | null>(null);
+  const [sent, setSent] = useState<(SentTargets & { packageId: string; passphrase: boolean; direct: string[] }) | null>(null);
   const stop = useRef<AbortController>(null);
   const { busy, error, run, clear } = useAction();
   const { prepare, dialog } = useTargets();
@@ -105,7 +105,7 @@ export function Send() {
   if (sent) {
     return (
       <Page title={t("sent.title")} narrow arrived>
-        <SentLinks sent={sent} passphrase={sent.passphrase} direct={sent.direct} />
+        <SentLinks sent={sent} packageId={sent.packageId} passphrase={sent.passphrase} direct={sent.direct} />
         <div className="actions">
           <button type="button" className="secondary" onClick={() => { setSent(null); setFiles([]); setWanted(nothingWanted); }}>{t("sendMore")}</button>
           <Link to={`/sent/${sent.packageId}`}>{t("sent.details")}</Link>
@@ -141,7 +141,7 @@ export function Send() {
           setProgress([0, total]);
           try {
             const r = await work("send", { ctx: now, request: { files, message: d("message"), expiresInDays: Number(d("days")), notify: d("notify") === "on", senderPublicKey, ...fresh } }, { onProgress: (a, b) => setProgress([a, b]), signal: stop.current.signal });
-            setSent({ ...r, passphrase: wanted.mode === "link" && wanted.passphrase !== "", direct: fresh.recipients.length });
+            setSent({ ...r, passphrase: wanted.mode === "link" && wanted.passphrase !== "", direct: fresh.recipients.map((x) => x.email) });
           } finally {
             setProgress(null);
           }

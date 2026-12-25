@@ -4,7 +4,7 @@ import { fromBase64Url } from "../../../shared/bytes.ts";
 import type { SendContext, SentTargets, Targets } from "../../../shared/client/send.ts";
 import { acceptAuditKeys, forgetRecipients, judgeRecipients, unknownAuditKeys, type LookupReply } from "../../../shared/client/trust.ts";
 import { Alert, Check, Copy, CopyBox, Field } from "../components.tsx";
-import { useT } from "../i18n/index.tsx";
+import { useT, type Key } from "../i18n/index.tsx";
 import { composeUrls } from "../lib/compose.ts";
 import { markHanded, useHanded } from "../lib/handed.ts";
 import { withPins } from "../lib/pins.ts";
@@ -87,12 +87,14 @@ export function TargetFields({ value: v, onChange, mailEnabled, expires, childre
   );
 }
 
+interface Prepared extends Targets { recipients: (Targets["recipients"][number] & { email: string })[] }
+
 /** Turns the form into keys to send to, asking the sender when a key is new or different. Returns null when they stop. */
 export function useTargets() {
   const { t } = useT();
   const { me, secret } = useSession();
   const { ask, dialog } = useQuestion();
-  const prepare = async (v: Wanted, ctx: Context | null): Promise<Targets | null> => {
+  const prepare = async (v: Wanted, ctx: Context | null): Promise<Prepared | null> => {
     const tenantId = me!.org.id;
     const unknownAudit = ctx?.auditKeys.length ?? 0;
     if (v.mode === "link" && !unknownAudit) return { links: [linkOf(v)], enrolls: [], recipients: [] };
@@ -121,42 +123,63 @@ export function useTargets() {
       links: [],
       enrolls: trust.filter((x) => x.state !== "trusted").map((x) => x.email),
       enrollBoxKey,
-      recipients: trust.filter((x) => x.state === "trusted").map(({ id, publicKey }) => ({ id, publicKey })),
+      recipients: trust.filter((x) => x.state === "trusted").map(({ id, email, publicKey }) => ({ id, email, publicKey })),
     };
   };
   return { prepare, dialog };
 }
 const linkOf = (v: Wanted) => ({ label: v.label.trim() || null, passphrase: v.passphrase || null, maxOpens: v.maxOpens ? Number(v.maxOpens) : null });
 
+/** Opens the sender's own mail with the text and the link in it. */
+function MailButtons({ to, text, url, primary, onUsed }: { to: string; text: Key; url: string; primary?: boolean; onUsed?: () => void }) {
+  const { t } = useT();
+  const { me } = useSession();
+  const body = t(text, { url, name: me!.member.name, org: me!.org.name });
+  const compose = composeUrls(to, t("mail.subject", { org: me!.org.name }), body);
+  return (
+    <div className="actions">
+      <a className={primary ? "button" : "button secondary"} href={compose.app} onClick={onUsed}>{t("mail.open")}</a>
+      <a className="button secondary" href={compose.gmail} target="_blank" rel="noopener noreferrer" onClick={onUsed}>{t("mail.gmail")}</a>
+      <a className="button secondary" href={compose.outlook} target="_blank" rel="noopener noreferrer" onClick={onUsed}>{t("mail.outlook")}</a>
+      <Copy text={body} label={t("mail.copy")} onCopied={onUsed} />
+    </div>
+  );
+}
+/** For a link that anyone can open. The sender fills in the address. */
+export const LinkMail = ({ url, passphrase }: { url: string; passphrase: boolean }) => <MailButtons to="" text={passphrase ? "mail.body.passphrase" : "mail.body.link"} url={url} />;
+
+/** Registered recipients already have the server's notice, so this stays folded. The address of the page carries no key. */
+export function OwnNotice({ packageId, emails }: { packageId: string; emails: string[] }) {
+  const { t } = useT();
+  return (
+    <details>
+      <summary>{t("sent.own")}</summary>
+      {emails.map((email) => <div key={email}><p>{email}</p><MailButtons to={email} text="mail.body.again" url={`${location.origin}/r/${packageId}`} /></div>)}
+    </details>
+  );
+}
+
 /** One first-time link and the ways to mail it. */
 export function EnrollLink({ id, email, url }: { id: string; email: string; url: string }) {
   const { t } = useT();
-  const { me } = useSession();
   const handed = useHanded().has(id);
-  const body = t("mail.body", { url, name: me!.member.name, org: me!.org.name });
-  const compose = composeUrls(email, t("mail.subject", { org: me!.org.name }), body);
   const mark = () => markHanded(id);
   return (
     <>
       <CopyBox label={t("sent.enrollFor", { email })} value={url} onCopied={mark} />
-      <div className="actions">
-        <a className="button" href={compose.app} onClick={mark}>{t("mail.open")}</a>
-        <a className="button secondary" href={compose.gmail} target="_blank" rel="noopener noreferrer" onClick={mark}>{t("mail.gmail")}</a>
-        <a className="button secondary" href={compose.outlook} target="_blank" rel="noopener noreferrer" onClick={mark}>{t("mail.outlook")}</a>
-        <Copy text={body} label={t("mail.copy")} onCopied={mark} />
-      </div>
+      <MailButtons to={email} text="mail.body" url={url} primary onUsed={mark} />
       <p role="status" className="muted">{handed && t("sent.handed")}</p>
     </>
   );
 }
 
 /** The links of one delivery. Each carries the key, so the sender passes it on; the server never sees it. */
-export function SentLinks({ sent, passphrase, direct }: { sent: SentTargets; passphrase: boolean; direct: number }) {
+export function SentLinks({ sent, packageId, passphrase, direct }: { sent: SentTargets; packageId: string; passphrase: boolean; direct: string[] }) {
   const { t } = useT();
   const handed = useHanded();
   return (
     <>
-      {direct > 0 && <p className="ok">{t("sent.direct", { n: direct })}</p>}
+      {direct.length > 0 && <><p className="ok">{t("sent.direct", { n: direct.length })}</p><OwnNotice packageId={packageId} emails={direct} /></>}
       {sent.links.map((l) => (
         <section key={l.url} className="card">
           <Field label={l.label ? t("sent.linkFor", { label: l.label }) : t("sent.link")} readOnly value={l.url} onFocus={(e) => e.currentTarget.select()} />
@@ -164,6 +187,7 @@ export function SentLinks({ sent, passphrase, direct }: { sent: SentTargets; pas
             <Copy text={l.url} label={t("copy.link")} primary />
             {"share" in navigator && <button type="button" className="secondary" onClick={() => void navigator.share({ url: l.url }).catch(() => {})}>{t("share")}</button>}
           </div>
+          <LinkMail url={l.url} passphrase={passphrase} />
           <p className="hint">{t(passphrase ? "sent.link.passphrase" : "sent.link.hint")}</p>
         </section>
       ))}
