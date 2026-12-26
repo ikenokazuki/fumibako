@@ -7,7 +7,7 @@ name: fumibako
 services:
   fumibako:
     container_name: fumibako
-    image: ghcr.io/ikenokazuki/fumibako:0.1.0
+    image: ghcr.io/ikenokazuki/fumibako:0.2.0
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

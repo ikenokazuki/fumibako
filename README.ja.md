@@ -33,7 +33,7 @@ docker run -d --name fumibako -p 127.0.0.1:3000:3000 \
   -e ORIGIN=http://localhost:3000 \
   -v "$PWD/secrets/master-key:/run/secrets/master-key:ro" \
   -v fumibako-data:/data \
-  ghcr.io/ikenokazuki/fumibako:0.1.0
+  ghcr.io/ikenokazuki/fumibako:0.2.0
 docker logs fumibako
 ```
 

@@ -7,7 +7,7 @@ After=network-online.target
 
 [Container]
 ContainerName=fumibako
-Image=ghcr.io/ikenokazuki/fumibako:0.1.0
+Image=ghcr.io/ikenokazuki/fumibako:0.2.0
 PublishPort=127.0.0.1:3000:3000
 Environment=ORIGIN=https://files.example.com
 # The address your reverse proxy connects from, as the container sees it.

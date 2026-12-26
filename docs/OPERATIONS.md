@@ -131,7 +131,7 @@ Transfer counts downloads, including those that were cancelled. Before you offer
 
 ```bash
 npx fumibako verify-assets https://files.example.com \
-  --checksums https://github.com/ikenokazuki/fumibako/releases/download/v0.1.0/web-assets.sha256
+  --checksums https://github.com/ikenokazuki/fumibako/releases/download/v0.2.0/web-assets.sha256
 ```
 
 ## Health and logs
