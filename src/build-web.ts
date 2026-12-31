@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildDocs } from "./build-docs.ts";
 
 const root = join(import.meta.dir, "..");
@@ -16,8 +17,16 @@ async function build(entry: string, define: Record<string, string> = {}): Promis
   if (!r.success) throw new AggregateError(r.logs, `Building ${entry} failed`);
   return `/assets/${r.outputs[0]!.path.split("/").pop()}`;
 }
+/** The scanner comes ready to serve; only its name needs a hash. */
+function copy(from: string, name: string, ext: string): string {
+  const data = readFileSync(fileURLToPath(import.meta.resolve(from)));
+  const file = `${name}-${createHash("sha256").update(data).digest("hex").slice(0, 8)}.${ext}`;
+  writeFileSync(join(assets, file), data);
+  return `/assets/${file}`;
+}
 const worker = await build("worker.ts");
-const main = await build("main.tsx", { WORKER_URL: JSON.stringify(worker) });
+const scanner = { worker: copy("kanshiki/worker", "scanner", "js"), model: copy("kanshiki/model.bin", "scanner-model", "bin") };
+const main = await build("main.tsx", { WORKER_URL: JSON.stringify(worker), SCANNER: JSON.stringify(scanner) });
 const css = await build("styles/app.css");
 await Bun.write(join(assets, "favicon.svg"), Bun.file(join(root, "web/src/favicon.svg")));
 await Bun.write(join(out, "index.html"), `<!doctype html>

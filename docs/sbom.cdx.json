@@ -434,6 +434,19 @@
     },
     {
       "type": "library",
+      "name": "kanshiki",
+      "version": "0.1.0",
+      "purl": "pkg:npm/kanshiki@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "pvtsutils",
       "version": "1.3.6",
       "purl": "pkg:npm/pvtsutils@1.3.6",

@@ -78,7 +78,7 @@ fumibako receive --dir ./in     # asks for the link, so the key stays out of you
 We would rather tell you here than have you find out later.
 
 - **The server delivers the program.** A web application is sent by the server each time you open it. Someone who controls the server and *changes the program* could steal keys. Fumibako protects against stolen disks, backups and databases, and against curious operators, but not against an operator who actively attacks you. Each release lists the SHA-256 of every web file, and `verify-assets` compares them with what a server delivers to you.
-- **It cannot scan for viruses**, because it cannot read the files.
+- **It misses malware.** The server cannot read the files, so the recipient's browser checks each one with [Kanshiki](https://github.com/ikenokazuki/kanshiki) before it is saved, and asks first if it looks like malware. That check recognized about half of new Windows malware (52% in November and December 2026) and does not replace antivirus software. The command line does not check.
 - **The first link is a secret.** Whoever can read your recipient's mailbox before they do can open the first delivery. For very sensitive files, send the first link another way.
 - **A lost passkey is lost.** Nobody can recover earlier files. Use passkeys that sync, or register again.
 - **The server sees who, when and how much**: addresses, times and sizes, but not names or contents.

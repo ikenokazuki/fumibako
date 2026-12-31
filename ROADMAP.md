@@ -21,4 +21,4 @@ Nothing here is promised. Open an issue to say what matters to you.
 
 - Password sign-in
 - Recovery of files by the operator
-- Virus scanning on the server: it cannot read the files
+- Virus scanning on the server: it cannot read the files. The recipient's browser checks them instead

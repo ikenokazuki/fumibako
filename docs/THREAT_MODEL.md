@@ -29,7 +29,7 @@ File contents, file names and messages, and the keys to them; the binding betwee
 - **Temporary copies.** While saving, decrypted files are kept in the browser's private storage for this site and removed on a later visit, after an hour. In a private window without that storage they stay in memory.
 - **Who sent it.** Recipients see a name the server reports. Fumibako shows that a file is unchanged since it was encrypted, not a signature of the person.
 - **Metadata.** The server sees the organization, member, recipient addresses, notes on links, times, sizes, the number of files, and who opened what and when. The mail relay sees addresses, times and notices.
-- **Malware.** The server cannot scan what it cannot read. Recipients are warned.
+- **Malware.** The server cannot scan what it cannot read. The recipient's browser checks each file before saving it, without sending anything about it, and asks first if it looks like malware. It misses much: about half of new Windows malware. The scanner's model is requested for every file, so that the request does not tell the server which ones are programs. The command line client does not check.
 - **Lost passkeys.** The keys come from the passkey. Without it, earlier files are gone.
 - **Older fingerprints.** A server can return an old copy of a sender's remembered fingerprints. The sender then falls back to checking the tag again or sending a new link.
 

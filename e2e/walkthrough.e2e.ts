@@ -216,6 +216,36 @@ test("an audit key is shown to senders and receivers, and opens later deliveries
   await expect(owner.getByText("空.txt")).toBeVisible();
 });
 
+test("a file that looks dangerous is saved only after asking, and the server cannot tell which one it was", async () => {
+  // Harmless text: only the names are suspicious.
+  const odd = ["請求書.pdf.exe", "手順.js", "メモ.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(`echo ${name}`) }));
+  await owner.getByRole("link", { name: "送る", exact: true }).click();
+  await owner.getByLabel(CHOOSE).setInputFiles(odd);
+  await button(owner, "暗号化して送る").click();
+  await guest.goto(keep(await owner.getByLabel(LINK).inputValue()));
+  await button(guest, "開く").click();
+
+  const downloads: string[] = [];
+  const models: string[] = [];
+  guest.on("download", (d) => downloads.push(d.suggestedFilename()));
+  guest.on("request", (r) => { if (r.url().includes("/scanner-model-")) models.push(r.url()); });
+  const row = (name: string) => guest.getByRole("listitem").filter({ has: button(guest, new RegExp(`^${name} を保存$`)) });
+  expect((await saved(guest, odd[2]!.name)).equals(odd[2]!.buffer)).toBe(true);
+  await expect(row(odd[2]!.name).getByRole("status")).toContainText("中身が安全かどうかは分かりません");
+  expect(models).toHaveLength(1);
+
+  await button(guest, "すべて保存").click();
+  await expect(row(odd[0]!.name).getByRole("alert")).toContainText("まだ保存していません");
+  await expect(row(odd[1]!.name).getByRole("status")).toContainText("スクリプト");
+  await expect.poll(() => downloads).toEqual([odd[2]!.name, odd[1]!.name, odd[2]!.name]);
+  expect(models).toHaveLength(4);
+
+  const [d] = await Promise.all([guest.waitForEvent("download"), button(guest, `それでも ${odd[0]!.name} を保存する`).click()]);
+  expect(readFileSync((await d.path())!).equals(odd[0]!.buffer)).toBe(true);
+  await expect(row(odd[0]!.name).getByRole("alert")).toContainText("開かないでください");
+  await expect(guest.getByText("まだ保存していません")).toBeHidden();
+});
+
 test("signing out and in again, in both languages, on a small screen", async () => {
   await button(owner, "ログアウト").click();
   await button(owner, "English").click();

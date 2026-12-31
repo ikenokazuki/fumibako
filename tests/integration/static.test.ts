@@ -13,6 +13,7 @@ beforeAll(async () => {
   mkdirSync(join(dir, "assets"));
   writeFileSync(join(dir, "index.html"), "<title>page</title>");
   writeFileSync(join(dir, "assets/main-0123abcd.js"), "1");
+  writeFileSync(join(dir, "assets/scanner-model-0123abcd.bin"), "2");
   await buildDocs(DOCS, join(dir, "docs"), "/assets/app.css");
   f = new Fixture({ webDir: dir });
 });
@@ -25,6 +26,10 @@ test("pages, assets and the API each answer in their own way", async () => {
   expect(a.headers.get("cache-control")).toContain("immutable");
   expect(a.headers.get("content-encoding")).toBe("gzip");
   expect((await get("/")).headers.get("cache-control")).toBe("no-cache");
+  // The scanner's model has to stay in the browser's cache: see web/src/lib/scan.ts.
+  const model = await get("/assets/scanner-model-0123abcd.bin");
+  expect([model.status, model.headers.get("content-type")]).toEqual([200, "application/octet-stream"]);
+  expect(model.headers.get("cache-control")).toContain("immutable");
   expect((await get("/assets/none.js")).status).toBe(404);
   expect((await get("/api/none")).headers.get("content-type")).toContain("json");
 });

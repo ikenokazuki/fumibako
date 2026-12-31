@@ -1,3 +1,4 @@
+import { describe } from "kanshiki/messages";
 import { useEffect, useState } from "react";
 import { Navigate, useParams } from "react-router";
 import { ApiError } from "../../../shared/client/api.ts";
@@ -8,6 +9,7 @@ import { Alert, Confirm, Field, Form, Loaded, Loading, Page, Progress, useAction
 import { useT } from "../i18n/index.tsx";
 import { browserPasskeys } from "../lib/passkey.ts";
 import { removeOldCopies, saveBlob } from "../lib/save.ts";
+import { scan } from "../lib/scan.ts";
 import { api } from "../lib/session.tsx";
 import { run as work } from "../lib/work.ts";
 
@@ -22,10 +24,31 @@ function From({ info }: { info: { orgName: string; senderName?: string; audited:
   );
 }
 
+/** What the scan of one file found. `held`: not saved yet, because it looks dangerous. */
+interface Checked { report: Awaited<ReturnType<typeof scan>>; held?: Blob }
+
+function Finding({ checked, name, onSave }: { checked: Checked | undefined; name: string; onSave: (blob: Blob) => void }) {
+  const { t, lang } = useT();
+  const { report, held } = checked ?? {};
+  const verdict = report?.verdict ?? "unchecked";
+  const { title, lines } = report ? describe(report, lang) : { title: t("scan.failed"), lines: [] };
+  // Always in the page, so screen readers notice when text appears in it.
+  return (
+    <div role={verdict === "threat" ? "alert" : "status"} className={checked && `finding ${verdict === "threat" ? "alert" : verdict === "nothing-found" ? "hint" : "notice"}`}>
+      {checked && <>
+        <p>{title}</p>
+        {lines.length > 0 && <ul>{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>}
+        {held && <><p>{t("scan.held")}</p><button type="button" className="danger" aria-label={t("scan.saveAnyway.name", { name })} onClick={() => onSave(held)}>{t("scan.saveAnyway")}</button></>}
+      </>}
+    </div>
+  );
+}
+
 /** The opened files. Nothing is shown inside the page: a received file is only ever saved. */
 export function Opened({ pkg, canReport = true, limited = false }: { pkg: OpenedPackage; canReport?: boolean; limited?: boolean }) {
   const { t, size } = useT();
-  const [now, setNow] = useState<{ i: number; done: number } | null>(null);
+  const [now, setNow] = useState<{ i: number; done: number; scanning?: boolean } | null>(null);
+  const [checked, setChecked] = useState<ReadonlyMap<number, Checked>>(new Map());
   const [saved, setSaved] = useState<Set<number>>(new Set());
   const { busy, error, run } = useAction();
   const report = useAction();
@@ -33,11 +56,21 @@ export function Opened({ pkg, canReport = true, limited = false }: { pkg: Opened
   const arrival = useArrival<HTMLParagraphElement>();
   const names = safeNames(pkg.manifest.files.map((f) => f.name));
   useEffect(() => { void removeOldCopies(); }, []);
+  const keep = (i: number, blob: Blob) => {
+    saveBlob(blob, names[i]!);
+    setSaved((s) => new Set(s).add(i));
+  };
+  const show = (i: number, c?: Checked) => setChecked((m) => { const n = new Map(m); if (c) n.set(i, c); else n.delete(i); return n; });
   const save = async (i: number) => {
+    show(i);
     setNow({ i, done: 0 });
     try {
-      saveBlob(await work("download", { pkg, index: i }, { onProgress: (done) => setNow({ i, done }) }), names[i]!);
-      setSaved((s) => new Set(s).add(i));
+      const blob = await work("download", { pkg, index: i }, { onProgress: (done) => setNow({ i, done }) });
+      setNow({ i, done: blob.size, scanning: true });
+      const report = await scan(blob, names[i]!);
+      const held = report?.verdict === "threat";
+      show(i, held ? { report, held: blob } : { report });
+      if (!held) keep(i, blob);
     } finally {
       setNow(null);
     }
@@ -49,9 +82,10 @@ export function Opened({ pkg, canReport = true, limited = false }: { pkg: Opened
       {pkg.manifest.message && <p className="message">{pkg.manifest.message}</p>}
       <ul className="files">{pkg.manifest.files.map((f, i) => (
         <li key={i}><span>{names[i]}</span><span className="muted">{size(f.size)}</span>
-          <button type="button" disabled={busy} aria-label={t("save.name", { name: names[i]! })} onClick={() => run(() => save(i))}>{t(saved.has(i) ? "saveAgain" : "save")}</button></li>
+          <button type="button" disabled={busy} aria-label={t("save.name", { name: names[i]! })} onClick={() => run(() => save(i))}>{t(saved.has(i) ? "saveAgain" : "save")}</button>
+          <Finding checked={checked.get(i)} name={names[i]!} onSave={(blob) => { keep(i, blob); show(i, { report: checked.get(i)!.report }); }} /></li>
       ))}</ul>
-      {now && <Progress label={t("saving", { name: names[now.i]! })} done={now.done} total={pkg.manifest.files[now.i]!.size} />}
+      {now && <Progress label={t(now.scanning ? "scan.running" : "saving", { name: names[now.i]! })} done={now.done} total={pkg.manifest.files[now.i]!.size} />}
       {names.length > 1 && <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={() => run(async () => { for (const i of names.keys()) await save(i); })}>{t("saveAll")}</button></div>}
       <Alert error={error} />
       <p className="hint">{t("receive.caution")}</p>
